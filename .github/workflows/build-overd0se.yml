@@ -1,0 +1,64 @@
+name: Build overd0se IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned arm64e app
+        run: |
+          set -euo pipefail
+          rm -rf build
+          mkdir -p build
+          xcodebuild \
+            -project lara.xcodeproj \
+            -scheme lara \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64e \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="Config/lara.entitlements" \
+            archive \
+            -archivePath "$PWD/build/lara.xcarchive" 2>&1 | tee build/xcodebuild.log
+
+      - name: Ad-hoc sign and package IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$PWD/build/lara.xcarchive/Products/Applications/lara.app"
+          plutil -p "$APP_PATH/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleDisplayName' || true
+          plutil -replace UIFileSharingEnabled -bool YES "$APP_PATH/Info.plist"
+          if [ -d "$APP_PATH/Frameworks" ]; then
+            for fw in "$APP_PATH/Frameworks"/*.dylib; do
+              [ -e "$fw" ] && codesign --force --sign - --timestamp=none "$fw"
+            done
+          fi
+          codesign --force --sign - --timestamp=none --entitlements Config/lara.entitlements "$APP_PATH"
+          rm -rf "$PWD/build/Payload"
+          mkdir -p "$PWD/build/Payload"
+          cp -R "$APP_PATH" "$PWD/build/Payload/"
+          mv "$PWD/build/Payload/lara.app" "$PWD/build/Payload/Overd0se.app"
+          cd "$PWD/build"
+          zip -qry Overd0se.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Overd0se-IPA
+          path: build/Overd0se.ipa
