@@ -7,9 +7,10 @@ final class Overd0seModel: ObservableObject {
     let mgr = laramgr.shared
     let store = Overd0seStore.shared
 
+    @Published var language = "ru"
     @Published var prepared = false
     @Published var preparing = false
-    @Published var prepareStatus = "Not prepared"
+    @Published var prepareStatus = ""
     @Published var prepareError: String?
     @Published var keepaliveOn = false
     @Published var catalog: [TweakManifest] = []
@@ -18,7 +19,7 @@ final class Overd0seModel: ObservableObject {
     @Published var sources: [String] = []
     @Published var installed: [String: InstalledRecord] = [:]
     @Published var anitimeSettings = AniTimeSettings()
-    @Published var anitimeStatus = "AniTime не установлен"
+    @Published var anitimeStatus = ""
     @Published var busyTweakID: String?
     @Published var alertTitle: String?
     @Published var alertMessage: String?
@@ -32,8 +33,13 @@ final class Overd0seModel: ObservableObject {
     private var lastReportedLocked: Bool?
     private var lastErrorText = ""
 
+    func L(_ ru: String, _ en: String) -> String {
+        language == "en" ? en : ru
+    }
+
     init() {
         let state = store.loadState()
+        language = (state.language == "en") ? "en" : "ru"
         sources = state.sources.isEmpty ? [Overd0seDefaults.defaultRepoURL] : state.sources
         var loadedInstalled = state.installed
         var changed = false
@@ -47,17 +53,21 @@ final class Overd0seModel: ObservableObject {
         installed = loadedInstalled
         anitimeSettings = state.anitime
         catalog = store.loadCatalogCache()
-        if changed {
-            persist()
-        }
-        if installed[Overd0seDefaults.anitimeID] != nil {
-            anitimeStatus = "AniTime установлен и выключен; нажми Prepare, затем включи галочкой"
-        }
+        if changed { persist() }
+        refreshAniTimeStatus()
     }
 
     private func persist() {
-        let state = Overd0seState(sources: sources, installed: installed, anitime: anitimeSettings)
+        let state = Overd0seState(sources: sources, installed: installed, anitime: anitimeSettings, language: language)
         store.saveState(state)
+    }
+
+    func setLanguage(_ lang: String) {
+        let value = (lang == "en") ? "en" : "ru"
+        guard value != language else { return }
+        language = value
+        persist()
+        refreshAniTimeStatus()
     }
 
     func presentAlert(title: String, message: String) {
@@ -81,18 +91,21 @@ final class Overd0seModel: ObservableObject {
 
     func prepare() {
         guard Overd0seDevice.isSupported else {
-            presentAlert(title: "Неподдерживаемое устройство",
-                         message: "Требуется iPhone 15,x на сборке iOS 24B119. Сейчас: \(Overd0seDevice.machine) / \(Overd0seDevice.build)")
+            presentAlert(title: L("Неподдерживаемое устройство", "Unsupported device"),
+                         message: L("Требуется iPhone 15,x на сборке iOS 24B119. Сейчас: \(Overd0seDevice.machine) / \(Overd0seDevice.build)",
+                                    "Requires iPhone 15,x on iOS build 24B119. Current: \(Overd0seDevice.machine) / \(Overd0seDevice.build)"))
             return
         }
         guard !preparing, !prepared else { return }
         guard preparedProfile else {
-            presentAlert(title: "Профиль недоступен", message: "Не удалось загрузить signed profile для этого устройства/сборки.")
+            presentAlert(title: L("Профиль недоступен", "Profile unavailable"),
+                         message: L("Не удалось загрузить signed profile для этого устройства/сборки.",
+                                    "Could not load the signed profile for this device/build."))
             return
         }
         preparing = true
         prepareError = nil
-        prepareStatus = "Шаг 1/2: Init KRW..."
+        prepareStatus = "KRW"
         mgr.logmsg("=== overd0se: Prepare (KRW + RemoteCall) ===")
         if mgr.dsready {
             startRemoteCallStep()
@@ -104,15 +117,16 @@ final class Overd0seModel: ObservableObject {
                 self.startRemoteCallStep()
             } else {
                 self.preparing = false
-                self.prepareStatus = "Init KRW failed"
-                self.prepareError = self.mgr.dsstatus.isEmpty ? "Unknown KRW error" : self.mgr.dsstatus
-                self.presentAlert(title: "Prepare failed", message: self.prepareError ?? "Init KRW failed")
+                self.prepareStatus = ""
+                let err = self.mgr.dsstatus.isEmpty ? "Unknown KRW error" : self.mgr.dsstatus
+                self.prepareError = err
+                self.presentAlert(title: "Prepare failed", message: err)
             }
         }
     }
 
     private func startRemoteCallStep() {
-        prepareStatus = "Шаг 2/2: Init RemoteCall on SpringBoard..."
+        prepareStatus = "RemoteCall"
         if mgr.rcready {
             finishPrepare()
             return
@@ -123,11 +137,12 @@ final class Overd0seModel: ObservableObject {
                 self.finishPrepare()
             } else {
                 let err = (self.mgr.rcLastError ?? RemoteCall.lastInitError()) ?? ""
+                let msg = err.isEmpty ? "Unknown RemoteCall error" : err
                 self.preparing = false
-                self.prepareStatus = "Init RemoteCall failed"
-                self.prepareError = err.isEmpty ? "Unknown RemoteCall error" : err
+                self.prepareStatus = ""
+                self.prepareError = msg
                 self.mgr.teardownForLifecycle(reason: "overd0se-prepare-failed", reinitAfter: false)
-                self.presentAlert(title: "Prepare failed", message: self.prepareError ?? "RemoteCall failed")
+                self.presentAlert(title: "Prepare failed", message: msg)
             }
         }
     }
@@ -135,33 +150,27 @@ final class Overd0seModel: ObservableObject {
     private func finishPrepare() {
         prepared = true
         preparing = false
-        prepareStatus = "Prepared: KRW + RemoteCall готовы"
+        prepareStatus = ""
         prepareError = nil
         mgr.logmsg("[overd0se] Prepare complete")
-        if installed[Overd0seDefaults.anitimeID] == nil {
-            anitimeStatus = "AniTime не установлен"
-        } else if installed[Overd0seDefaults.anitimeID]?.enabled == true {
-            startAniTime()
-        } else {
-            anitimeStatus = "AniTime выключен; включи галочкой"
-        }
+        refreshAniTimeStatus()
     }
 
     func unprepare() {
         guard !preparing else { return }
         preparing = true
-        prepareStatus = "Остановка модулей и очистка KRW/RemoteCall..."
+        prepareStatus = ""
         stopAniTime(keepKeepalive: false) { [weak self] in
             guard let self else { return }
             self.disableKeepaliveIfOwned()
             self.mgr.teardownForLifecycle(reason: "overd0se-unprepare", reinitAfter: false)
             self.prepared = false
             self.preparing = false
-            self.prepareStatus = "Not prepared"
+            self.prepareStatus = ""
             self.prepareError = nil
             self.lastReportedLocked = nil
             self.disableAllInstalled()
-            self.anitimeStatus = self.installed[Overd0seDefaults.anitimeID] == nil ? "AniTime не установлен" : "AniTime выключен; нажми Prepare"
+            self.refreshAniTimeStatus()
             self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
         }
     }
@@ -172,7 +181,7 @@ final class Overd0seModel: ObservableObject {
         guard !repoBusy else { return }
         let urls = sources.isEmpty ? [Overd0seDefaults.defaultRepoURL] : sources
         repoBusy = true
-        catalogStatus = "Обновление каталога..."
+        catalogStatus = ""
         var merged: [String: TweakManifest] = [:]
         var errors: [String] = []
         let lock = NSLock()
@@ -187,7 +196,7 @@ final class Overd0seModel: ObservableObject {
                     lock.unlock()
                 case .failure(let error):
                     lock.lock()
-                    errors.append("\(url): \(error.localizedDescription)")
+                    errors.append(error.localizedDescription)
                     lock.unlock()
                 }
                 group.leave()
@@ -200,9 +209,9 @@ final class Overd0seModel: ObservableObject {
             if !list.isEmpty {
                 self.catalog = list
                 self.store.saveCatalogCache(list, source: urls.first ?? Overd0seDefaults.defaultRepoURL)
-                self.catalogStatus = "Загружено твиков: \(list.count)"
+                self.catalogStatus = ""
             } else {
-                self.catalogStatus = errors.isEmpty ? "Каталог пуст" : "Ошибка каталога: \(errors.joined(separator: "; "))"
+                self.catalogStatus = errors.first ?? ""
             }
         }
     }
@@ -210,11 +219,12 @@ final class Overd0seModel: ObservableObject {
     func addSource(_ raw: String) {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: value), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            presentAlert(title: "Неверный URL", message: "Укажи http(s)-ссылку на repo.json")
+            presentAlert(title: L("Неверный URL", "Invalid URL"),
+                         message: L("Укажи http(s)-ссылку на repo.json", "Enter an http(s) URL to repo.json"))
             return
         }
         guard !sources.contains(value) else {
-            presentAlert(title: "Источник уже добавлен", message: value)
+            presentAlert(title: L("Источник уже добавлен", "Source already added"), message: value)
             return
         }
         sources.append(value)
@@ -224,7 +234,8 @@ final class Overd0seModel: ObservableObject {
 
     func removeSource(_ url: String) {
         guard sources.count > 1 else {
-            presentAlert(title: "Нельзя удалить", message: "Должен остаться хотя бы один источник.")
+            presentAlert(title: L("Нельзя удалить", "Cannot remove"),
+                         message: L("Должен остаться хотя бы один источник.", "At least one source must remain."))
             return
         }
         sources.removeAll { $0 == url }
@@ -237,12 +248,14 @@ final class Overd0seModel: ObservableObject {
     func install(_ tweak: TweakManifest) {
         guard Overd0seDevice.isSupported else { return }
         guard prepared else {
-            presentAlert(title: "Сначала Prepare", message: "Скачивание и установка твиков доступны только после Prepare (KRW + RemoteCall).")
+            presentAlert(title: L("Сначала Prepare", "Run Prepare first"),
+                         message: L("Скачивание и установка твиков доступны только после Prepare (KRW + RemoteCall).",
+                                    "Downloading and installing tweaks is only available after Prepare (KRW + RemoteCall)."))
             return
         }
         guard busyTweakID == nil else { return }
         busyTweakID = tweak.id
-        catalogStatus = "Скачивание \(tweak.name)..."
+        catalogStatus = ""
         store.downloadAndInstall(tweak: tweak) { [weak self] result in
             guard let self else { return }
             self.busyTweakID = nil
@@ -251,21 +264,19 @@ final class Overd0seModel: ObservableObject {
                 let rec = InstalledRecord(id: tweak.id, name: tweak.name, version: tweak.version, enabled: false, installedAt: Date())
                 self.installed[tweak.id] = rec
                 self.persist()
-                self.catalogStatus = "\(tweak.name) установлен (выключен)"
+                self.refreshAniTimeStatus()
                 self.mgr.logmsg("[overd0se] installed \(tweak.id) v\(tweak.version) (disabled)")
-                if tweak.id == Overd0seDefaults.anitimeID {
-                    self.anitimeStatus = "AniTime установлен и выключен; включи галочкой"
-                }
             case .failure(let error):
-                self.catalogStatus = "Ошибка установки: \(error.localizedDescription)"
-                self.presentAlert(title: "Не удалось установить", message: error.localizedDescription)
+                self.presentAlert(title: L("Не удалось установить", "Install failed"), message: error.localizedDescription)
             }
         }
     }
 
     func toggleTweak(_ id: String) {
         guard prepared else {
-            presentAlert(title: "Сначала Prepare", message: "Включение и выключение твиков доступно только после Prepare (KRW + RemoteCall).")
+            presentAlert(title: L("Сначала Prepare", "Run Prepare first"),
+                         message: L("Включение и выключение твиков доступно только после Prepare (KRW + RemoteCall).",
+                                    "Enabling and disabling tweaks is only available after Prepare (KRW + RemoteCall)."))
             return
         }
         guard var rec = installed[id] else { return }
@@ -276,8 +287,9 @@ final class Overd0seModel: ObservableObject {
             if rec.enabled {
                 startAniTime()
             } else {
-                stopAniTime(keepKeepalive: false, completion: nil)
-                anitimeStatus = "AniTime выключен"
+                stopAniTime(keepKeepalive: false) { [weak self] in
+                    self?.refreshAniTimeStatus()
+                }
             }
         }
     }
@@ -296,13 +308,10 @@ final class Overd0seModel: ObservableObject {
         installed.removeValue(forKey: id)
         persist()
         try? FileManager.default.removeItem(at: store.packageDirectory(for: id))
-        if id == Overd0seDefaults.anitimeID {
-            anitimeStatus = "AniTime не установлен"
-        }
-        catalogStatus = "Твик удалён"
+        refreshAniTimeStatus()
     }
 
-    // MARK: - AniTime module
+    // MARK: - RebornTime (AniTime) module
 
     private static func makeFormatString(timeFormat: Int, showSeconds: Bool) -> String {
         let is24: Bool
@@ -322,6 +331,24 @@ final class Overd0seModel: ObservableObject {
         df.locale = Locale.current
         df.dateFormat = format
         return df.string(from: Date())
+    }
+
+    private func refreshAniTimeStatus() {
+        let id = Overd0seDefaults.anitimeID
+        if installed[id] == nil {
+            anitimeStatus = L("RebornTime не установлен", "RebornTime is not installed")
+        } else if !prepared {
+            anitimeStatus = L("RebornTime установлен и выключен; нажми Prepare, затем включи галочкой",
+                              "RebornTime is installed and disabled; run Prepare, then enable it")
+        } else if installed[id]?.enabled != true {
+            anitimeStatus = L("RebornTime выключен; включи галочкой", "RebornTime is disabled; enable it with the checkmark")
+        } else if anitimeEngine == nil {
+            anitimeStatus = L("Запуск RebornTime...", "Starting RebornTime...")
+        } else if lastReportedLocked == true {
+            anitimeStatus = L("RebornTime активен (экран заблокирован)", "RebornTime active (screen locked)")
+        } else {
+            anitimeStatus = L("RebornTime активен", "RebornTime active")
+        }
     }
 
     private func disableAllInstalled() {
@@ -346,17 +373,20 @@ final class Overd0seModel: ObservableObject {
     }
 
     func startAniTime() {
+        let id = Overd0seDefaults.anitimeID
         guard Overd0seDevice.isSupported, prepared, let proc = mgr.sbProc, anitimeEngine == nil else { return }
-        guard let rec = installed[Overd0seDefaults.anitimeID], rec.enabled else {
-            anitimeStatus = "AniTime выключен"
+        guard let rec = installed[id], rec.enabled else {
+            refreshAniTimeStatus()
             return
         }
-        let dir = store.packageDirectory(for: Overd0seDefaults.anitimeID)
+        let dir = store.packageDirectory(for: id)
         let hasAnimated = FileManager.default.fileExists(atPath: dir.appendingPathComponent("animated/colon.gif").path)
         let hasStatic = FileManager.default.fileExists(atPath: dir.appendingPathComponent("static/colon.gif").path)
         guard hasAnimated || hasStatic else {
-            anitimeStatus = "Пакет AniTime не установлен или повреждён"
-            presentAlert(title: "AniTime", message: "Пакет не установлен или повреждён. Переустанови AniTime из каталога.")
+            presentAlert(title: "RebornTime",
+                         message: L("Пакет не установлен или повреждён. Переустанови RebornTime из каталога.",
+                                    "The package is missing or corrupted. Reinstall RebornTime from the catalog."))
+            refreshAniTimeStatus()
             return
         }
         if !kaenabled {
@@ -371,9 +401,9 @@ final class Overd0seModel: ObservableObject {
         eng.hideDate = anitimeSettings.hideDate
         eng.assetsDirectory = dir.path
         anitimeEngine = eng
-        anitimeStatus = "Запуск AniTime..."
         lastReportedLocked = nil
         lastErrorText = ""
+        refreshAniTimeStatus()
         let format = Self.makeFormatString(timeFormat: anitimeSettings.timeFormat, showSeconds: anitimeSettings.showSeconds)
         portQueue.async { [weak self, weak eng] in
             guard let self, let eng else { return }
@@ -381,16 +411,16 @@ final class Overd0seModel: ObservableObject {
                 let msg = err.isEmpty ? "unknown error" : err
                 DispatchQueue.main.async {
                     self.anitimeEngine = nil
-                    self.anitimeStatus = "Ошибка AniTime: \(msg)"
                     self.disableKeepaliveIfOwned()
-                    self.presentAlert(title: "AniTime не запущен", message: msg)
+                    self.refreshAniTimeStatus()
+                    self.presentAlert(title: L("RebornTime не запущен", "RebornTime failed to start"), message: msg)
                 }
                 return
             }
-            self.mgr.logmsg("[overd0se] AniTime started (style=\(self.anitimeSettings.style))")
+            self.mgr.logmsg("[overd0se] RebornTime started (style=\(self.anitimeSettings.style))")
             DispatchQueue.main.async {
                 if self.anitimeEngine != nil {
-                    self.anitimeStatus = "AniTime активен"
+                    self.refreshAniTimeStatus()
                     self.startAniTimer(engine: eng, formatString: format)
                 }
             }
@@ -411,14 +441,14 @@ final class Overd0seModel: ObservableObject {
                 let msg = err.isEmpty ? "unknown error" : err
                 if msg != self.lastErrorText {
                     self.lastErrorText = msg
-                    self.mgr.logmsg("[overd0se] AniTime update error: \(msg)")
+                    self.mgr.logmsg("[overd0se] RebornTime update error: \(msg)")
                 }
             }
             if self.lastReportedLocked != lockedNow {
                 self.lastReportedLocked = lockedNow
                 DispatchQueue.main.async {
                     if self.anitimeEngine != nil {
-                        self.anitimeStatus = lockedNow ? "AniTime активен (экран заблокирован)" : "AniTime активен"
+                        self.refreshAniTimeStatus()
                     }
                 }
             }
@@ -440,6 +470,7 @@ final class Overd0seModel: ObservableObject {
                 if !keepKeepalive {
                     self.disableKeepaliveIfOwned()
                 }
+                self.refreshAniTimeStatus()
                 completion?()
             }
         }

@@ -75,6 +75,7 @@ struct Overd0seState: Codable {
     var sources: [String] = [Overd0seDefaults.defaultRepoURL]
     var installed: [String: InstalledRecord] = [:]
     var anitime: AniTimeSettings = AniTimeSettings()
+    var language: String? = nil
 }
 
 final class Overd0seStore {

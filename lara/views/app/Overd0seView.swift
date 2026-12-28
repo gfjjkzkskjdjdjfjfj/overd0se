@@ -3,14 +3,13 @@ import UIKit
 
 struct Overd0seRootView: View {
     @StateObject private var model = Overd0seModel()
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
             if Overd0seDevice.isSupported {
                 Overd0seMainView(model: model)
             } else {
-                UnsupportedDeviceView()
+                UnsupportedDeviceView(model: model)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
@@ -20,6 +19,8 @@ struct Overd0seRootView: View {
 }
 
 struct UnsupportedDeviceView: View {
+    @ObservedObject var model: Overd0seModel
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
@@ -28,19 +29,20 @@ struct UnsupportedDeviceView: View {
                     .foregroundStyle(.red)
                 Text("overd0se")
                     .font(.largeTitle.bold())
-                Text("Неподдерживаемое устройство")
+                Text(model.L("Неподдерживаемое устройство", "Unsupported device"))
                     .font(.title3.bold())
-                Text("overd0se работает только на iPhone 15,x (iPhone15,2 / 15,3 / 15,4 / 15,5) со сборкой iOS 24B119.")
+                Text(model.L("overd0se работает только на iPhone 15,x (iPhone15,2 / 15,3 / 15,4 / 15,5) со сборкой iOS 24B119.",
+                             "overd0se only works on iPhone 15,x (iPhone15,2 / 15,3 / 15,4 / 15,5) with iOS build 24B119."))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                 VStack(spacing: 6) {
-                    Text("Текущее устройство: \(Overd0seDevice.machine)")
-                    Text("Текущая сборка: \(Overd0seDevice.build)")
+                    Text("\(model.L("Текущее устройство", "Current device")): \(Overd0seDevice.machine)")
+                    Text("\(model.L("Текущая сборка", "Current build")): \(Overd0seDevice.build)")
                 }
                 .font(.system(.footnote, design: .monospaced))
                 .padding()
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                Text("KRW и RemoteCall не запускались.")
+                Text(model.L("KRW и RemoteCall не запускались.", "KRW and RemoteCall were not started."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -60,17 +62,20 @@ struct Overd0seMainView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             tweaksTab
-                .tabItem { Label("Tweaks", systemImage: "square.grid.2x2.fill") }
+                .tabItem { Label(model.L("Твики", "Tweaks"), systemImage: "square.grid.2x2.fill") }
                 .tag(0)
             installedTab
-                .tabItem { Label("Installed", systemImage: "checkmark.seal.fill") }
+                .tabItem { Label(model.L("Установленные", "Installed"), systemImage: "checkmark.seal.fill") }
                 .tag(1)
             sourcesTab
-                .tabItem { Label("Sources", systemImage: "globe") }
+                .tabItem { Label(model.L("Источники", "Sources"), systemImage: "globe") }
                 .tag(2)
             logTab
-                .tabItem { Label("Log", systemImage: "terminal.fill") }
+                .tabItem { Label(model.L("Лог", "Log"), systemImage: "terminal.fill") }
                 .tag(3)
+            settingsTab
+                .tabItem { Label(model.L("Настройки", "Settings"), systemImage: "gearshape.fill") }
+                .tag(4)
         }
         .onAppear {
             model.prepareIfNeeded()
@@ -80,7 +85,7 @@ struct Overd0seMainView: View {
 
     private var logText: String {
         let lines = logger.logs.suffix(200)
-        return lines.isEmpty ? "(лог пуст)" : lines.joined(separator: "\n")
+        return lines.isEmpty ? model.L("(лог пуст)", "(log is empty)") : lines.joined(separator: "\n")
     }
 
     // MARK: - Prepare card
@@ -90,14 +95,9 @@ struct Overd0seMainView: View {
             HStack(spacing: 12) {
                 Image(systemName: "iphone.gen3")
                     .font(.title2)
-                    .foregroundStyle(Overd0seDevice.isSupported ? .green : .red)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(Overd0seDevice.machine) / \(Overd0seDevice.build)")
-                        .font(.system(.headline, design: .monospaced))
-                    Text(Overd0seDevice.isSupported ? "Поддерживается: iPhone 15,x + 24B119" : "Не поддерживается")
-                        .font(.caption)
-                        .foregroundStyle(Overd0seDevice.isSupported ? .green : .red)
-                }
+                    .foregroundStyle(.green)
+                Text("\(Overd0seDevice.machine) / \(Overd0seDevice.build)")
+                    .font(.system(.headline, design: .monospaced))
                 Spacer()
                 if model.prepared {
                     Image(systemName: "checkmark.shield.fill")
@@ -118,7 +118,7 @@ struct Overd0seMainView: View {
                 Button(role: .destructive) {
                     model.unprepare()
                 } label: {
-                    Label("Stop & Unprepare", systemImage: "xmark.shield")
+                    Label(model.L("Остановить и очистить", "Stop & Unprepare"), systemImage: "xmark.shield")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -130,7 +130,7 @@ struct Overd0seMainView: View {
                     HStack(spacing: 8) {
                         if model.preparing { ProgressView().tint(.white) }
                         Image(systemName: "bolt.shield.fill")
-                        Text(model.preparing ? "Preparing..." : "Prepare")
+                        Text(model.preparing ? model.L("Подготовка...", "Preparing...") : "Prepare")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -139,21 +139,8 @@ struct Overd0seMainView: View {
                 .controlSize(.large)
                 .disabled(model.preparing || !Overd0seDevice.isSupported)
             }
-            if !model.prepareStatus.isEmpty {
-                Text(model.prepareStatus)
-                    .font(.footnote)
-                    .foregroundStyle(model.prepareError != nil ? .red : .secondary)
-            }
-            if let err = model.prepareError, !err.isEmpty {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
         } header: {
-            Text("Device / Prepare")
-        } footer: {
-            Text("Prepare объединяет Init KRW + Init RemoteCall on SpringBoard. Пока активен хотя бы один твик, silent audio keepalive держит приложение в фоне. Перед закрытием приложения нажми Stop & Unprepare — иначе возможен kernel panic.")
+            Text(model.L("Устройство / Prepare", "Device / Prepare"))
         }
     }
 
@@ -165,29 +152,24 @@ struct Overd0seMainView: View {
                 prepareSection
                 Section {
                     if model.repoBusy && model.catalog.isEmpty {
-                        HStack { ProgressView(); Text("Загрузка каталога...") }
+                        HStack { ProgressView(); Text(model.L("Загрузка каталога...", "Loading catalog...")) }
                     }
                     if model.catalog.isEmpty {
-                        if !model.catalogStatus.isEmpty {
+                        if model.repoBusy {
+                            EmptyView()
+                        } else if !model.catalogStatus.isEmpty {
                             Text(model.catalogStatus).font(.footnote).foregroundStyle(.secondary)
                         } else {
-                            Text("Каталог пуст. Добавь источник во вкладке Sources или обнови.")
+                            Text(model.L("Каталог пуст. Добавь источник во вкладке Источники или обнови.",
+                                         "Catalog is empty. Add a source in Sources or refresh."))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     ForEach(model.catalog) { tweak in
                         CatalogRow(model: model, tweak: tweak)
                     }
-                    if !model.catalogStatus.isEmpty && !model.catalog.isEmpty {
-                        Text(model.catalogStatus)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                 } header: {
-                    Text("Каталог")
-                } footer: {
-                    Text("Каталог: \(Overd0seDefaults.defaultRepoURL)")
-                        .font(.caption2)
+                    Text(model.L("Каталог", "Catalog"))
                 }
             }
             .navigationTitle("overd0se")
@@ -212,14 +194,17 @@ struct Overd0seMainView: View {
                 if model.installed.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "shippingbox").font(.system(size: 42)).foregroundStyle(.secondary)
-                        Text("Нет установленных твиков").font(.headline)
-                        Text("Установи AniTime из вкладки Tweaks после Prepare.").font(.footnote).foregroundStyle(.secondary)
+                        Text(model.L("Нет установленных твиков", "No installed tweaks")).font(.headline)
+                        Text(model.L("Установи RebornTime из вкладки Твики после Prepare.",
+                                     "Install RebornTime from Tweaks after Prepare."))
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
                 } else {
                     if !model.prepared {
-                        Text("Сначала Prepare — включение/выключение твиков недоступно. Все твики по умолчанию выключены.")
+                        Text(model.L("Сначала Prepare — включение/выключение твиков недоступно. Все твики по умолчанию выключены.",
+                                     "Run Prepare first — enabling/disabling tweaks is unavailable. All tweaks are disabled by default."))
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
@@ -228,7 +213,7 @@ struct Overd0seMainView: View {
                     }
                 }
             }
-            .navigationTitle("Installed")
+            .navigationTitle(model.L("Установленные", "Installed"))
         }
     }
 
@@ -237,29 +222,29 @@ struct Overd0seMainView: View {
     private var sourcesTab: some View {
         NavigationStack {
             List {
-                Section("Источники") {
+                Section(model.L("Источники", "Sources")) {
                     ForEach(model.sources, id: \.self) { source in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(source).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                             if source == model.sources.first {
-                                Text("по умолчанию").font(.caption2).foregroundStyle(.secondary)
+                                Text(model.L("по умолчанию", "default")).font(.caption2).foregroundStyle(.secondary)
                             }
                         }
                         .swipeActions {
                             Button(role: .destructive) {
                                 model.removeSource(source)
                             } label: {
-                                Label("Удалить", systemImage: "trash")
+                                Label(model.L("Удалить", "Delete"), systemImage: "trash")
                             }
                         }
                     }
                 }
-                Section("Добавить источник") {
+                Section(model.L("Добавить источник", "Add source")) {
                     TextField("https://.../repo.json", text: $newSourceText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    Button("Добавить источник") {
+                    Button(model.L("Добавить источник", "Add source")) {
                         model.addSource(newSourceText)
                         newSourceText = ""
                     }
@@ -271,16 +256,13 @@ struct Overd0seMainView: View {
                     } label: {
                         HStack {
                             if model.repoBusy { ProgressView() }
-                            Text(model.repoBusy ? "Обновление..." : "Обновить каталог")
+                            Text(model.repoBusy ? model.L("Обновление...", "Refreshing...") : model.L("Обновить каталог", "Refresh catalog"))
                         }
                     }
                     .disabled(model.repoBusy)
-                    if !model.catalogStatus.isEmpty {
-                        Text(model.catalogStatus).font(.footnote).foregroundStyle(.secondary)
-                    }
                 }
             }
-            .navigationTitle("Sources")
+            .navigationTitle(model.L("Источники", "Sources"))
         }
     }
 
@@ -295,7 +277,28 @@ struct Overd0seMainView: View {
                     .padding()
                     .textSelection(.enabled)
             }
-            .navigationTitle("Log")
+            .navigationTitle(model.L("Лог", "Log"))
+        }
+    }
+
+    // MARK: - Settings tab
+
+    private var settingsTab: some View {
+        NavigationStack {
+            List {
+                Section(model.L("Язык", "Language")) {
+                    Picker(model.L("Язык интерфейса", "Interface language"), selection: Binding(get: {
+                        model.language
+                    }, set: { value in
+                        model.setLanguage(value)
+                    })) {
+                        Text("Русский").tag("ru")
+                        Text("English").tag("en")
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .navigationTitle(model.L("Настройки", "Settings"))
         }
     }
 }
@@ -369,15 +372,15 @@ struct CatalogRow: View {
             }
             Spacer(minLength: 6)
             if model.installed[tweak.id] != nil {
-                Label("Установлен", systemImage: "checkmark.circle.fill")
+                Label(model.L("Установлен", "Installed"), systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
                     .font(.title2)
                     .foregroundStyle(.green)
-                    .accessibilityLabel("Установлен")
+                    .accessibilityLabel(model.L("Установлен", "Installed"))
             } else if model.busyTweakID == tweak.id {
                 ProgressView()
             } else {
-                Button("Установить") {
+                Button(model.L("Установить", "Install")) {
                     model.install(tweak)
                 }
                 .buttonStyle(.borderedProminent)
@@ -405,7 +408,7 @@ struct InstalledRow: View {
                     TweakIconView(model: model, tweakID: record.id, iconURL: manifest?.icon, size: 40)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(record.name).font(.headline)
-                        Text("v\(record.version) · \(record.enabled ? "включён" : "выключен")")
+                        Text("v\(record.version) · \(record.enabled ? model.L("включён", "enabled") : model.L("выключен", "disabled"))")
                             .font(.caption)
                             .foregroundStyle(record.enabled ? .green : .secondary)
                     }
@@ -417,11 +420,11 @@ struct InstalledRow: View {
             } label: {
                 Image(systemName: record.enabled ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 26))
-                    .foregroundStyle(record.enabled ? .green : (model.prepared ? .secondary : .secondary.opacity(0.35)))
+                    .foregroundStyle(record.enabled ? .green : .secondary.opacity(model.prepared ? 1.0 : 0.35))
             }
             .buttonStyle(.borderless)
             .disabled(!model.prepared)
-            .accessibilityLabel(record.enabled ? "Выключить" : "Включить")
+            .accessibilityLabel(record.enabled ? model.L("Выключить", "Disable") : model.L("Включить", "Enable"))
         }
     }
 }
@@ -446,22 +449,23 @@ struct TweakDetailView: View {
                     }
                     .padding(.vertical, 4)
                 }
-                Section("Описание") {
+                Section(model.L("Описание", "Description")) {
                     Text(tweak.description)
                 }
                 Section {
                     if !model.prepared {
-                        Label("Сначала Prepare — установка недоступна", systemImage: "lock.fill")
+                        Label(model.L("Сначала Prepare — установка недоступна", "Run Prepare first — installation is unavailable"),
+                              systemImage: "lock.fill")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
                     if model.busyTweakID == tweak.id {
-                        HStack { ProgressView(); Text("Скачивание и установка...") }
+                        HStack { ProgressView(); Text(model.L("Скачивание и установка...", "Downloading and installing...")) }
                     } else {
                         Button {
                             model.install(tweak)
                         } label: {
-                            Label("Установить", systemImage: "arrow.down.circle.fill")
+                            Label(model.L("Установить", "Install"), systemImage: "arrow.down.circle.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
@@ -469,7 +473,7 @@ struct TweakDetailView: View {
                         .disabled(!model.prepared || model.busyTweakID != nil)
                     }
                     if let size = tweak.size {
-                        Text(String(format: "Размер: %.2f МБ", Double(size) / 1024.0 / 1024.0))
+                        Text(String(format: model.L("Размер: %.2f МБ", "Size: %.2f MB"), Double(size) / 1024.0 / 1024.0))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if let sha = tweak.sha256 {
@@ -530,57 +534,59 @@ struct TweakSettingsView: View {
     var body: some View {
         List {
             if id == Overd0seDefaults.anitimeID {
-                Section("Статус") {
+                Section(model.L("Статус", "Status")) {
                     Label(model.anitimeStatus, systemImage: model.installed[id]?.enabled == true ? "clock.fill" : "clock")
                         .foregroundStyle(model.installed[id]?.enabled == true ? .green : .secondary)
                     if !model.prepared {
-                        Text("Prepare не выполнен — настройки сохранятся и применятся после Prepare.")
+                        Text(model.L("Prepare не выполнен — настройки сохранятся и применятся после Prepare.",
+                                     "Prepare has not been run — settings are saved and will apply after Prepare."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Section("AniTime") {
-                    Picker("Стиль", selection: styleBinding) {
+                Section(model.L("RebornTime", "RebornTime")) {
+                    Picker(model.L("Стиль", "Style"), selection: styleBinding) {
                         Text("Animated").tag("animated")
                         Text("Static").tag("static")
                     }
                     .pickerStyle(.segmented)
-                    Picker("Размер часов", selection: sizeBinding) {
-                        Text("Small").tag("small")
-                        Text("Compact").tag("compact")
-                        Text("Normal").tag("normal")
+                    Picker(model.L("Размер часов", "Clock size"), selection: sizeBinding) {
+                        Text(model.L("Маленький", "Small")).tag("small")
+                        Text(model.L("Компактный", "Compact")).tag("compact")
+                        Text(model.L("Обычный", "Normal")).tag("normal")
                     }
                     .pickerStyle(.segmented)
-                    Picker("Spacing", selection: spacingBinding) {
-                        Text("Very Tight").tag("veryTight")
-                        Text("Tight").tag("tight")
-                        Text("Normal").tag("normal")
-                        Text("Wide").tag("wide")
+                    Picker(model.L("Интервал", "Spacing"), selection: spacingBinding) {
+                        Text(model.L("Очень плотный", "Very Tight")).tag("veryTight")
+                        Text(model.L("Плотный", "Tight")).tag("tight")
+                        Text(model.L("Обычный", "Normal")).tag("normal")
+                        Text(model.L("Широкий", "Wide")).tag("wide")
                     }
-                    Picker("Формат времени", selection: formatBinding) {
-                        Text("Система").tag(0)
+                    Picker(model.L("Формат времени", "Time format"), selection: formatBinding) {
+                        Text(model.L("Система", "System")).tag(0)
                         Text("12h").tag(1)
                         Text("24h").tag(2)
                     }
                     .pickerStyle(.segmented)
-                    Toggle("Show seconds", isOn: secondsBinding)
-                    Toggle("Hide date", isOn: hideDateBinding)
+                    Toggle(model.L("Показывать секунды", "Show seconds"), isOn: secondsBinding)
+                    Toggle(model.L("Скрыть дату", "Hide date"), isOn: hideDateBinding)
                 }
                 Section {
-                    Toggle("AniTime включён", isOn: Binding(get: {
+                    Toggle(model.L("RebornTime включён", "RebornTime enabled"), isOn: Binding(get: {
                         model.installed[id]?.enabled ?? false
                     }, set: { _ in
                         model.toggleTweak(id)
                     }))
                     .disabled(!model.prepared)
                     if !model.prepared {
-                        Text("Сначала Prepare — включение твиков недоступно.")
+                        Text(model.L("Сначала Prepare — включение твиков недоступно.",
+                                     "Run Prepare first — enabling tweaks is unavailable."))
                             .font(.caption).foregroundStyle(.orange)
                     }
                 } header: {
-                    Text("Включение")
+                    Text(model.L("Включение", "Enable"))
                 }
             } else {
-                Section("Твик") {
+                Section(model.L("Твик", "Tweak")) {
                     Text(manifest?.name ?? fallbackName).font(.headline)
                     Text("v\(manifest?.version ?? fallbackVersion)").font(.caption).foregroundStyle(.secondary)
                     Text(manifest?.description ?? "").font(.footnote)
@@ -590,11 +596,11 @@ struct TweakSettingsView: View {
                 Button(role: .destructive) {
                     model.removeTweak(id)
                 } label: {
-                    Label("Удалить твик", systemImage: "trash")
+                    Label(model.L("Удалить твик", "Remove tweak"), systemImage: "trash")
                 }
             }
             if let m = manifest {
-                Section("Пакет") {
+                Section(model.L("Пакет", "Package")) {
                     Text(m.package).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
                     if let sha = m.sha256 {
                         Text("SHA256: \(sha)").font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
