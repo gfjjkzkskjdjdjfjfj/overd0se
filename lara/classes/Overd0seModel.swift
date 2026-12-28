@@ -43,6 +43,22 @@ final class Overd0seModel: ObservableObject {
         sources = state.sources.isEmpty ? [Overd0seDefaults.defaultRepoURL] : state.sources
         var loadedInstalled = state.installed
         var changed = false
+        // Migrate old RebornTime id (com.overd0se.anitime) to the current id
+        // (com.overd0se.reborntime) so installed tweaks keep their settings and
+        // downloaded package.
+        if loadedInstalled[Overd0seDefaults.anitimeID] == nil,
+           let legacy = loadedInstalled[Overd0seDefaults.legacyAnitimeID] {
+            var rec = legacy
+            rec.id = Overd0seDefaults.anitimeID
+            loadedInstalled[Overd0seDefaults.anitimeID] = rec
+            loadedInstalled.removeValue(forKey: Overd0seDefaults.legacyAnitimeID)
+            let oldDir = store.packageDirectory(for: Overd0seDefaults.legacyAnitimeID)
+            let newDir = store.packageDirectory(for: Overd0seDefaults.anitimeID)
+            if FileManager.default.fileExists(atPath: oldDir.path) && !FileManager.default.fileExists(atPath: newDir.path) {
+                try? FileManager.default.moveItem(at: oldDir, to: newDir)
+            }
+            changed = true
+        }
         for (id, var rec) in loadedInstalled {
             if rec.enabled {
                 rec.enabled = false
@@ -52,8 +68,18 @@ final class Overd0seModel: ObservableObject {
         }
         installed = loadedInstalled
         anitimeSettings = state.anitime
-        catalog = store.loadCatalogCache()
-        if changed { persist() }
+        var cached = store.loadCatalogCache()
+        for i in cached.indices where cached[i].id == Overd0seDefaults.legacyAnitimeID {
+            cached[i].id = Overd0seDefaults.anitimeID
+            changed = true
+        }
+        catalog = cached
+        if changed {
+            persist()
+            if !cached.isEmpty {
+                store.saveCatalogCache(cached, source: sources.first ?? Overd0seDefaults.defaultRepoURL)
+            }
+        }
         refreshAniTimeStatus()
     }
 

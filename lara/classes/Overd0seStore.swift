@@ -3,7 +3,8 @@ import CryptoKit
 import Darwin
 
 enum Overd0seDefaults {
-    static let anitimeID = "com.overd0se.anitime"
+    static let anitimeID = "com.overd0se.reborntime"
+    static let legacyAnitimeID = "com.overd0se.anitime"
     static let defaultRepoURL = "https://raw.githubusercontent.com/gfjjkzkskjdjdjfjfj/overd0se-repo/main/repo.json"
 }
 

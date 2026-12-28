@@ -79,7 +79,7 @@ struct Overd0seMainView: View {
         }
         .onAppear {
             model.prepareIfNeeded()
-            if model.catalog.isEmpty { model.refreshRepos() }
+            model.refreshRepos()
         }
     }
 
@@ -533,7 +533,7 @@ struct TweakSettingsView: View {
 
     var body: some View {
         List {
-            if id == Overd0seDefaults.anitimeID {
+            if id == Overd0seDefaults.anitimeID || id == Overd0seDefaults.legacyAnitimeID {
                 Section(model.L("Статус", "Status")) {
                     Label(model.anitimeStatus, systemImage: model.installed[id]?.enabled == true ? "clock.fill" : "clock")
                         .foregroundStyle(model.installed[id]?.enabled == true ? .green : .secondary)
