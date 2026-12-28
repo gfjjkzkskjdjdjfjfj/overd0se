@@ -213,11 +213,16 @@ struct Overd0seMainView: View {
                     VStack(spacing: 10) {
                         Image(systemName: "shippingbox").font(.system(size: 42)).foregroundStyle(.secondary)
                         Text("Нет установленных твиков").font(.headline)
-                        Text("Установи AniTime из вкладки Tweaks.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Установи AniTime из вкладки Tweaks после Prepare.").font(.footnote).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
                 } else {
+                    if !model.prepared {
+                        Text("Сначала Prepare — включение/выключение твиков недоступно. Все твики по умолчанию выключены.")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                     ForEach(model.installed.values.sorted { $0.installedAt > $1.installedAt }, id: \.id) { rec in
                         InstalledRow(model: model, record: rec)
                     }
@@ -295,6 +300,50 @@ struct Overd0seMainView: View {
     }
 }
 
+struct TweakIconView: View {
+    @ObservedObject var model: Overd0seModel
+    let tweakID: String
+    let iconURL: String?
+    let size: CGFloat
+
+    private var localIcon: UIImage? {
+        let path = Overd0seStore.shared.packageDirectory(for: tweakID).appendingPathComponent("icon.png").path
+        return UIImage(contentsOfFile: path)
+    }
+
+    var body: some View {
+        Group {
+            if let ui = localIcon {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFill()
+            } else if let iconURL, let url = URL(string: iconURL),
+                      let scheme = url.scheme, scheme.hasPrefix("http") {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        placeholder
+                    }
+                }
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.24))
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Color.purple.opacity(0.15)
+            Image(systemName: "clock.fill")
+                .font(.system(size: size * 0.45))
+                .foregroundStyle(.purple)
+        }
+    }
+}
+
 struct CatalogRow: View {
     @ObservedObject var model: Overd0seModel
     let tweak: TweakManifest
@@ -305,11 +354,7 @@ struct CatalogRow: View {
                 TweakDetailView(model: model, tweak: tweak)
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "clock.fill")
-                        .font(.title2)
-                        .foregroundStyle(.purple)
-                        .frame(width: 36, height: 36)
-                        .background(.purple.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                    TweakIconView(model: model, tweakID: tweak.id, iconURL: tweak.icon, size: 40)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(tweak.name).font(.headline)
                         Text("v\(tweak.version) · \(tweak.author ?? "overd0se")")
@@ -337,7 +382,7 @@ struct CatalogRow: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .disabled(model.busyTweakID != nil)
+                .disabled(!model.prepared || model.busyTweakID != nil)
             }
         }
     }
@@ -347,17 +392,17 @@ struct InstalledRow: View {
     @ObservedObject var model: Overd0seModel
     let record: InstalledRecord
 
+    private var manifest: TweakManifest? {
+        model.catalog.first { $0.id == record.id }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             NavigationLink {
                 TweakSettingsView(model: model, id: record.id, fallbackName: record.name, fallbackVersion: record.version)
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "clock.fill")
-                        .font(.title2)
-                        .foregroundStyle(.purple)
-                        .frame(width: 36, height: 36)
-                        .background(.purple.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                    TweakIconView(model: model, tweakID: record.id, iconURL: manifest?.icon, size: 40)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(record.name).font(.headline)
                         Text("v\(record.version) · \(record.enabled ? "включён" : "выключен")")
@@ -372,9 +417,10 @@ struct InstalledRow: View {
             } label: {
                 Image(systemName: record.enabled ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 26))
-                    .foregroundStyle(record.enabled ? .green : .secondary)
+                    .foregroundStyle(record.enabled ? .green : (model.prepared ? .secondary : .secondary.opacity(0.35)))
             }
             .buttonStyle(.borderless)
+            .disabled(!model.prepared)
             .accessibilityLabel(record.enabled ? "Выключить" : "Включить")
         }
     }
@@ -391,11 +437,7 @@ struct TweakDetailView: View {
             List {
                 Section {
                     HStack(spacing: 14) {
-                        Image(systemName: "clock.fill")
-                            .font(.system(size: 34))
-                            .foregroundStyle(.purple)
-                            .frame(width: 64, height: 64)
-                            .background(.purple.opacity(0.15), in: RoundedRectangle(cornerRadius: 16))
+                        TweakIconView(model: model, tweakID: tweak.id, iconURL: tweak.icon, size: 64)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(tweak.name).font(.title2.bold())
                             Text("v\(tweak.version) · \(tweak.author ?? "overd0se")")
@@ -408,6 +450,11 @@ struct TweakDetailView: View {
                     Text(tweak.description)
                 }
                 Section {
+                    if !model.prepared {
+                        Label("Сначала Prepare — установка недоступна", systemImage: "lock.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                     if model.busyTweakID == tweak.id {
                         HStack { ProgressView(); Text("Скачивание и установка...") }
                     } else {
@@ -419,7 +466,7 @@ struct TweakDetailView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
-                        .disabled(model.busyTweakID != nil)
+                        .disabled(!model.prepared || model.busyTweakID != nil)
                     }
                     if let size = tweak.size {
                         Text(String(format: "Размер: %.2f МБ", Double(size) / 1024.0 / 1024.0))
@@ -518,12 +565,19 @@ struct TweakSettingsView: View {
                     Toggle("Show seconds", isOn: secondsBinding)
                     Toggle("Hide date", isOn: hideDateBinding)
                 }
-                Section("Включение") {
+                Section {
                     Toggle("AniTime включён", isOn: Binding(get: {
                         model.installed[id]?.enabled ?? false
                     }, set: { _ in
                         model.toggleTweak(id)
                     }))
+                    .disabled(!model.prepared)
+                    if !model.prepared {
+                        Text("Сначала Prepare — включение твиков недоступно.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Включение")
                 }
             } else {
                 Section("Твик") {

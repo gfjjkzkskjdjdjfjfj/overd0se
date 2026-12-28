@@ -39,6 +39,11 @@ struct TweakManifest: Codable, Identifiable, Hashable {
         if let absolute = URL(string: package, relativeTo: baseURL)?.absoluteURL {
             copy.package = absolute.absoluteString
         }
+        if let icon, !icon.hasPrefix("http") {
+            if let absolute = URL(string: icon, relativeTo: baseURL)?.absoluteURL {
+                copy.icon = absolute.absoluteString
+            }
+        }
         return copy
     }
 }
@@ -218,6 +223,9 @@ final class Overd0seStore {
                 let hasStatic = self.fm.fileExists(atPath: dest.appendingPathComponent("static/colon.gif").path)
                 guard hasAnimated || hasStatic else {
                     throw NSError(domain: "overd0se", code: 6, userInfo: [NSLocalizedDescriptionKey: "Package has no animated/static glyphs"])
+                }
+                if !self.fm.fileExists(atPath: dest.appendingPathComponent("icon.png").path) {
+                    laramgr.shared.logmsg("[overd0se] package \(tweak.id): icon.png missing, using placeholder icon")
                 }
                 DispatchQueue.main.async { completion(.success(dest)) }
             } catch {

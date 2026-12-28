@@ -35,11 +35,23 @@ final class Overd0seModel: ObservableObject {
     init() {
         let state = store.loadState()
         sources = state.sources.isEmpty ? [Overd0seDefaults.defaultRepoURL] : state.sources
-        installed = state.installed
+        var loadedInstalled = state.installed
+        var changed = false
+        for (id, var rec) in loadedInstalled {
+            if rec.enabled {
+                rec.enabled = false
+                loadedInstalled[id] = rec
+                changed = true
+            }
+        }
+        installed = loadedInstalled
         anitimeSettings = state.anitime
         catalog = store.loadCatalogCache()
-        if installed[Overd0seDefaults.anitimeID]?.enabled == true {
-            anitimeStatus = "AniTime установлен; нажми Prepare"
+        if changed {
+            persist()
+        }
+        if installed[Overd0seDefaults.anitimeID] != nil {
+            anitimeStatus = "AniTime установлен и выключен; нажми Prepare, затем включи галочкой"
         }
     }
 
@@ -126,10 +138,12 @@ final class Overd0seModel: ObservableObject {
         prepareStatus = "Prepared: KRW + RemoteCall готовы"
         prepareError = nil
         mgr.logmsg("[overd0se] Prepare complete")
-        if installed[Overd0seDefaults.anitimeID]?.enabled == true {
+        if installed[Overd0seDefaults.anitimeID] == nil {
+            anitimeStatus = "AniTime не установлен"
+        } else if installed[Overd0seDefaults.anitimeID]?.enabled == true {
             startAniTime()
         } else {
-            anitimeStatus = installed[Overd0seDefaults.anitimeID] == nil ? "AniTime не установлен" : "AniTime выключен"
+            anitimeStatus = "AniTime выключен; включи галочкой"
         }
     }
 
@@ -146,7 +160,8 @@ final class Overd0seModel: ObservableObject {
             self.prepareStatus = "Not prepared"
             self.prepareError = nil
             self.lastReportedLocked = nil
-            self.anitimeStatus = self.installed[Overd0seDefaults.anitimeID] == nil ? "AniTime не установлен" : "AniTime выключен"
+            self.disableAllInstalled()
+            self.anitimeStatus = self.installed[Overd0seDefaults.anitimeID] == nil ? "AniTime не установлен" : "AniTime выключен; нажми Prepare"
             self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
         }
     }
@@ -221,6 +236,10 @@ final class Overd0seModel: ObservableObject {
 
     func install(_ tweak: TweakManifest) {
         guard Overd0seDevice.isSupported else { return }
+        guard prepared else {
+            presentAlert(title: "Сначала Prepare", message: "Скачивание и установка твиков доступны только после Prepare (KRW + RemoteCall).")
+            return
+        }
         guard busyTweakID == nil else { return }
         busyTweakID = tweak.id
         catalogStatus = "Скачивание \(tweak.name)..."
@@ -229,17 +248,13 @@ final class Overd0seModel: ObservableObject {
             self.busyTweakID = nil
             switch result {
             case .success:
-                let rec = InstalledRecord(id: tweak.id, name: tweak.name, version: tweak.version, enabled: true, installedAt: Date())
+                let rec = InstalledRecord(id: tweak.id, name: tweak.name, version: tweak.version, enabled: false, installedAt: Date())
                 self.installed[tweak.id] = rec
                 self.persist()
-                self.catalogStatus = "\(tweak.name) установлен"
-                self.mgr.logmsg("[overd0se] installed \(tweak.id) v\(tweak.version)")
+                self.catalogStatus = "\(tweak.name) установлен (выключен)"
+                self.mgr.logmsg("[overd0se] installed \(tweak.id) v\(tweak.version) (disabled)")
                 if tweak.id == Overd0seDefaults.anitimeID {
-                    if self.prepared {
-                        self.startAniTime()
-                    } else {
-                        self.anitimeStatus = "AniTime установлен; нажми Prepare"
-                    }
+                    self.anitimeStatus = "AniTime установлен и выключен; включи галочкой"
                 }
             case .failure(let error):
                 self.catalogStatus = "Ошибка установки: \(error.localizedDescription)"
@@ -249,17 +264,17 @@ final class Overd0seModel: ObservableObject {
     }
 
     func toggleTweak(_ id: String) {
+        guard prepared else {
+            presentAlert(title: "Сначала Prepare", message: "Включение и выключение твиков доступно только после Prepare (KRW + RemoteCall).")
+            return
+        }
         guard var rec = installed[id] else { return }
         rec.enabled.toggle()
         installed[id] = rec
         persist()
         if id == Overd0seDefaults.anitimeID {
             if rec.enabled {
-                if prepared {
-                    startAniTime()
-                } else {
-                    anitimeStatus = "AniTime включён; нажми Prepare"
-                }
+                startAniTime()
             } else {
                 stopAniTime(keepKeepalive: false, completion: nil)
                 anitimeStatus = "AniTime выключен"
@@ -284,6 +299,7 @@ final class Overd0seModel: ObservableObject {
         if id == Overd0seDefaults.anitimeID {
             anitimeStatus = "AniTime не установлен"
         }
+        catalogStatus = "Твик удалён"
     }
 
     // MARK: - AniTime module
@@ -306,6 +322,18 @@ final class Overd0seModel: ObservableObject {
         df.locale = Locale.current
         df.dateFormat = format
         return df.string(from: Date())
+    }
+
+    private func disableAllInstalled() {
+        var changed = false
+        for (id, var rec) in installed {
+            if rec.enabled {
+                rec.enabled = false
+                installed[id] = rec
+                changed = true
+            }
+        }
+        if changed { persist() }
     }
 
     private func disableKeepaliveIfOwned() {
