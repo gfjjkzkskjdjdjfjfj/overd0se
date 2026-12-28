@@ -43,8 +43,8 @@ final class Overd0seModel: ObservableObject {
         sources = state.sources.isEmpty ? [Overd0seDefaults.defaultRepoURL] : state.sources
         var loadedInstalled = state.installed
         var changed = false
-        // Migrate old RebornTime id (com.overd0se.anitime) to the current id
-        // (com.overd0se.reborntime) so installed tweaks keep their settings and
+        // Migrate legacy RebornTime id (com.overd0se.reborntime) to the canonical
+        // id (com.overd0se.anitime) so installed tweaks keep their settings and
         // downloaded package.
         if loadedInstalled[Overd0seDefaults.anitimeID] == nil,
            let legacy = loadedInstalled[Overd0seDefaults.legacyAnitimeID] {
