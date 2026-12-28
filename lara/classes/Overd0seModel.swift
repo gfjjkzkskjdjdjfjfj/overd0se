@@ -110,7 +110,7 @@ final class Overd0seModel: ObservableObject {
             if ok {
                 self.finishPrepare()
             } else {
-                let err = self.mgr.rcLastError ?? RemoteCall.lastInitError()
+                let err = (self.mgr.rcLastError ?? RemoteCall.lastInitError()) ?? ""
                 self.preparing = false
                 self.prepareStatus = "Init RemoteCall failed"
                 self.prepareError = err.isEmpty ? "Unknown RemoteCall error" : err
