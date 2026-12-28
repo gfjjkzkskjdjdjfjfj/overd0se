@@ -267,7 +267,7 @@ final class Overd0seModel: ObservableObject {
                 self.refreshAniTimeStatus()
                 self.mgr.logmsg("[overd0se] installed \(tweak.id) v\(tweak.version) (disabled)")
             case .failure(let error):
-                self.presentAlert(title: L("Не удалось установить", "Install failed"), message: error.localizedDescription)
+                self.presentAlert(title: self.L("Не удалось установить", "Install failed"), message: error.localizedDescription)
             }
         }
     }
@@ -413,7 +413,7 @@ final class Overd0seModel: ObservableObject {
                     self.anitimeEngine = nil
                     self.disableKeepaliveIfOwned()
                     self.refreshAniTimeStatus()
-                    self.presentAlert(title: L("RebornTime не запущен", "RebornTime failed to start"), message: msg)
+                    self.presentAlert(title: self.L("RebornTime не запущен", "RebornTime failed to start"), message: msg)
                 }
                 return
             }
