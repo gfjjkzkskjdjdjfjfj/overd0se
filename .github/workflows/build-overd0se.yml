@@ -7,7 +7,11 @@ on:
 
 jobs:
   build:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15, xcode-27]
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -60,5 +64,5 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Overd0se-IPA
+          name: Overd0se-IPA-${{ matrix.runner }}
           path: build/Overd0se.ipa
