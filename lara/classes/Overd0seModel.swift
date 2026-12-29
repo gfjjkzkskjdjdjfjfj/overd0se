@@ -22,6 +22,7 @@ final class Overd0seModel: ObservableObject {
     @Published var anitimeStatus = ""
     @Published var roundIconsSettings = RoundIconsSettings()
     @Published var roundIconsStatus = ""
+    @Published var ipadDockStatus = ""
     @Published var busyTweakID: String?
     @Published var alertTitle: String?
     @Published var alertMessage: String?
@@ -36,6 +37,12 @@ final class Overd0seModel: ObservableObject {
     private enum RoundIconsKeys {
         static let configStates = "overd0se_round_icons_config_states"
     }
+    private enum IpadDockKeys {
+        static let origSup = "overd0se_ipad_dock_orig_sup"
+        static let origUtil = "overd0se_ipad_dock_orig_util"
+        static let retOne = "overd0se_ipad_dock_ret1"
+    }
+    private var ipadDockApplied = false
     private var keepaliveEnabledByPort = false
     private var lastReportedLocked: Bool?
     private var lastErrorText = ""
@@ -90,6 +97,7 @@ final class Overd0seModel: ObservableObject {
         }
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
+        refreshIpadDockStatus()
     }
 
     private func persist() {
@@ -104,6 +112,7 @@ final class Overd0seModel: ObservableObject {
         persist()
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
+        refreshIpadDockStatus()
     }
 
     func presentAlert(title: String, message: String) {
@@ -191,6 +200,7 @@ final class Overd0seModel: ObservableObject {
         mgr.logmsg("[overd0se] Prepare complete")
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
+        refreshIpadDockStatus()
     }
 
     func unprepare() {
@@ -199,19 +209,23 @@ final class Overd0seModel: ObservableObject {
         prepareStatus = ""
         stopRoundIcons(restore: true) { [weak self] in
             guard let self else { return }
-            self.stopAniTime(keepKeepalive: false) { [weak self] in
+            self.stopIpadDock(restore: true) { [weak self] in
                 guard let self else { return }
-                self.syncKeepalive()
-                self.mgr.teardownForLifecycle(reason: "overd0se-unprepare", reinitAfter: false)
-                self.prepared = false
-                self.preparing = false
-                self.prepareStatus = ""
-                self.prepareError = nil
-                self.lastReportedLocked = nil
-                self.disableAllInstalled()
-                self.refreshAniTimeStatus()
-                self.refreshRoundIconsStatus()
-                self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
+                self.stopAniTime(keepKeepalive: false) { [weak self] in
+                    guard let self else { return }
+                    self.syncKeepalive()
+                    self.mgr.teardownForLifecycle(reason: "overd0se-unprepare", reinitAfter: false)
+                    self.prepared = false
+                    self.preparing = false
+                    self.prepareStatus = ""
+                    self.prepareError = nil
+                    self.lastReportedLocked = nil
+                    self.disableAllInstalled()
+                    self.refreshAniTimeStatus()
+                    self.refreshRoundIconsStatus()
+                    self.refreshIpadDockStatus()
+                    self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
+                }
             }
         }
     }
@@ -307,6 +321,7 @@ final class Overd0seModel: ObservableObject {
                 self.persist()
                 self.refreshAniTimeStatus()
                 self.refreshRoundIconsStatus()
+                self.refreshIpadDockStatus()
                 self.mgr.logmsg("[overd0se] installed \(tweak.id) v\(tweak.version) (disabled)")
             case .failure(let error):
                 self.presentAlert(title: self.L("Не удалось установить", "Install failed"), message: error.localizedDescription)
@@ -342,6 +357,14 @@ final class Overd0seModel: ObservableObject {
                     self?.refreshRoundIconsStatus()
                 }
             }
+        } else if id == Overd0seDefaults.ipadDockID {
+            if rec.enabled {
+                startIpadDock()
+            } else {
+                stopIpadDock(restore: true) { [weak self] in
+                    self?.refreshIpadDockStatus()
+                }
+            }
         }
     }
 
@@ -353,6 +376,10 @@ final class Overd0seModel: ObservableObject {
         } else if id == Overd0seDefaults.roundIconsID {
             stopRoundIcons(restore: true) { [weak self] in
                 self?.syncKeepalive()
+                self?.finishRemoveTweak(id)
+            }
+        } else if id == Overd0seDefaults.ipadDockID {
+            stopIpadDock(restore: true) { [weak self] in
                 self?.finishRemoveTweak(id)
             }
         } else {
@@ -367,8 +394,15 @@ final class Overd0seModel: ObservableObject {
         if id == Overd0seDefaults.roundIconsID {
             UserDefaults.standard.removeObject(forKey: RoundIconsKeys.configStates)
         }
+        if id == Overd0seDefaults.ipadDockID {
+            let d = UserDefaults.standard
+            d.removeObject(forKey: IpadDockKeys.origSup)
+            d.removeObject(forKey: IpadDockKeys.origUtil)
+            d.removeObject(forKey: IpadDockKeys.retOne)
+        }
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
+        refreshIpadDockStatus()
     }
 
     // MARK: - RebornTime (AniTime) module
@@ -552,6 +586,125 @@ final class Overd0seModel: ObservableObject {
                     self.syncKeepalive()
                 }
                 self.refreshAniTimeStatus()
+                completion?()
+            }
+        }
+    }
+
+    private static func u64Hex(_ value: UInt64) -> String {
+        String(format: "%llx", value)
+    }
+
+    private static func parseHexU64(_ value: String?) -> UInt64 {
+        guard let value, !value.isEmpty else { return 0 }
+        return UInt64(value, radix: 16) ?? 0
+    }
+
+    private func refreshIpadDockStatus() {
+        let id = Overd0seDefaults.ipadDockID
+        if installed[id] == nil {
+            ipadDockStatus = L("iPad Dock не установлен", "iPad Dock is not installed")
+        } else if !prepared {
+            ipadDockStatus = L("iPad Dock установлен и выключен; нажми Prepare, затем включи галочкой",
+                               "iPad Dock is installed and disabled; run Prepare, then enable it")
+        } else if installed[id]?.enabled != true {
+            ipadDockStatus = L("iPad Dock выключен; включи галочкой", "iPad Dock is disabled; enable it with the checkmark")
+        } else if !ipadDockApplied {
+            ipadDockStatus = L("Запуск iPad Dock...", "Starting iPad Dock...")
+        } else {
+            ipadDockStatus = L("iPad Dock активен (20 user + 3 recent)", "iPad Dock active (20 user + 3 recent)")
+        }
+    }
+
+    func startIpadDock() {
+        let id = Overd0seDefaults.ipadDockID
+        guard Overd0seDevice.isSupported, prepared, let proc = mgr.sbProc, !ipadDockApplied else {
+            refreshIpadDockStatus()
+            return
+        }
+        guard let rec = installed[id], rec.enabled else {
+            refreshIpadDockStatus()
+            return
+        }
+        refreshIpadDockStatus()
+        portQueue.async { [weak self] in
+            guard let self else { return }
+            let eng = IpadDockPortEngine(remoteCall: proc)
+            var err = eng.start()
+            if err == nil {
+                err = eng.applyFloatingDockUserColumns(20, recents: 3)
+            }
+            if let err {
+                eng.stop()
+                DispatchQueue.main.async {
+                    self.ipadDockApplied = false
+                    if var rec = self.installed[id] {
+                        rec.enabled = false
+                        self.installed[id] = rec
+                        self.persist()
+                    }
+                    self.refreshIpadDockStatus()
+                    self.presentAlert(title: self.L("iPad Dock не запущен", "iPad Dock failed to start"), message: err)
+                }
+                return
+            }
+            let d = UserDefaults.standard
+            d.set(Self.u64Hex(eng.savedOriginalSupportedIMP), forKey: IpadDockKeys.origSup)
+            d.set(Self.u64Hex(eng.savedOriginalUtilitiesIMP), forKey: IpadDockKeys.origUtil)
+            d.set(Self.u64Hex(eng.savedReturnOneIMP), forKey: IpadDockKeys.retOne)
+            eng.stop()
+            self.mgr.logmsg("[overd0se] iPad Dock applied (20 user + 3 recent)")
+            DispatchQueue.main.async {
+                guard self.installed[id]?.enabled == true else { return }
+                self.ipadDockApplied = true
+                self.refreshIpadDockStatus()
+            }
+        }
+    }
+
+    private func stopIpadDock(restore: Bool, completion: (() -> Void)?) {
+        guard restore else {
+            DispatchQueue.main.async {
+                self.ipadDockApplied = false
+                self.refreshIpadDockStatus()
+                completion?()
+            }
+            return
+        }
+        let proc = mgr.sbProc
+        portQueue.async { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion?() }
+                return
+            }
+            let d = UserDefaults.standard
+            let savedSup = d.string(forKey: IpadDockKeys.origSup)
+            let savedUtil = d.string(forKey: IpadDockKeys.origUtil)
+            let savedRet = d.string(forKey: IpadDockKeys.retOne)
+            let hasState = !(savedSup ?? "").isEmpty || !(savedUtil ?? "").isEmpty || !(savedRet ?? "").isEmpty
+            if hasState, let proc {
+                let eng = IpadDockPortEngine(remoteCall: proc)
+                eng.savedOriginalSupportedIMP = Self.parseHexU64(savedSup)
+                eng.savedOriginalUtilitiesIMP = Self.parseHexU64(savedUtil)
+                eng.savedReturnOneIMP = Self.parseHexU64(savedRet)
+                var err = eng.start()
+                if err == nil {
+                    err = eng.restoreFloatingDock()
+                }
+                if err == nil {
+                    err = eng.setDockColumns(4)
+                }
+                if let err {
+                    self.mgr.logmsg("[overd0se] iPad Dock restore error: \(err)")
+                }
+                eng.stop()
+            }
+            d.removeObject(forKey: IpadDockKeys.origSup)
+            d.removeObject(forKey: IpadDockKeys.origUtil)
+            d.removeObject(forKey: IpadDockKeys.retOne)
+            DispatchQueue.main.async {
+                self.ipadDockApplied = false
+                self.refreshIpadDockStatus()
                 completion?()
             }
         }

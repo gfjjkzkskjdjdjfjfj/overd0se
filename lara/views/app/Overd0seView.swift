@@ -315,6 +315,9 @@ struct TweakIconView: View {
         if tweakID == Overd0seDefaults.roundIconsID {
             return UIImage(named: "RoundIconsIcon")
         }
+        if tweakID == Overd0seDefaults.ipadDockID {
+            return UIImage(named: "IpadDockIcon")
+        }
         return nil
     }
 
@@ -343,11 +346,14 @@ struct TweakIconView: View {
 
     private var placeholder: some View {
         let isRound = tweakID == Overd0seDefaults.roundIconsID
+        let isDock = tweakID == Overd0seDefaults.ipadDockID
+        let tint: UIColor = isRound ? .systemBlue : (isDock ? .systemTeal : .systemPurple)
+        let symbol = isRound ? "circle.circle.fill" : (isDock ? "dock.rectangle" : "clock.fill")
         return ZStack {
-            Color(isRound ? UIColor.systemBlue : UIColor.systemPurple).opacity(0.18)
-            Image(systemName: isRound ? "circle.circle.fill" : "clock.fill")
+            Color(tint).opacity(0.18)
+            Image(systemName: symbol)
                 .font(.system(size: size * 0.45))
-                .foregroundStyle(isRound ? Color.blue : Color.purple)
+                .foregroundStyle(Color(tint))
         }
     }
 }
@@ -538,7 +544,48 @@ struct TweakSettingsView: View {
 
     var body: some View {
         List {
-            if id == Overd0seDefaults.roundIconsID {
+            if id == Overd0seDefaults.ipadDockID {
+                Section {
+                    HStack(spacing: 14) {
+                        TweakIconView(model: model, tweakID: id, iconURL: manifest?.icon, size: 64)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(manifest?.name ?? fallbackName).font(.title2.bold())
+                            Text("v\(manifest?.version ?? fallbackVersion) · \(manifest?.author ?? "overd0se")")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section(model.L("Статус", "Status")) {
+                    Label(model.ipadDockStatus, systemImage: model.installed[id]?.enabled == true ? "dock.rectangle" : "dock.rectangle")
+                        .foregroundStyle(model.installed[id]?.enabled == true ? .green : .secondary)
+                    if !model.prepared {
+                        Text(model.L("Prepare не выполнен — настройки сохранятся и применятся после Prepare.",
+                                     "Prepare has not been run — settings are saved and will apply after Prepare."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section(model.L("iPad Dock", "iPad Dock")) {
+                    Text(model.L("Плавающий iPad-док: 20 пользовательских иконок + 3 recent apps, разделитель и App Library. При выключении возвращает стандартный iPhone-док.",
+                                 "Floating iPad dock: 20 user icons + 3 recent apps, divider and App Library. Disabling restores the stock iPhone dock."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Toggle(model.L("iPad Dock включён", "iPad Dock enabled"), isOn: Binding(get: {
+                        model.installed[id]?.enabled ?? false
+                    }, set: { _ in
+                        model.toggleTweak(id)
+                    }))
+                    .disabled(!model.prepared)
+                    if !model.prepared {
+                        Text(model.L("Сначала Prepare — включение твиков недоступно.",
+                                     "Run Prepare first — enabling tweaks is unavailable."))
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text(model.L("Включение", "Enable"))
+                }
+            } else if id == Overd0seDefaults.roundIconsID {
                 Section {
                     HStack(spacing: 14) {
                         TweakIconView(model: model, tweakID: id, iconURL: manifest?.icon, size: 64)
