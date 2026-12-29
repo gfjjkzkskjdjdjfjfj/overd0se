@@ -33,7 +33,6 @@ final class Overd0seModel: ObservableObject {
     private var anitimeTimer: DispatchSourceTimer?
     private let portQueue = DispatchQueue(label: "overd0se.anitime.queue", qos: .userInitiated)
     private var roundIconsEngine: RoundIconsPortEngine?
-    private var roundIconsTimer: DispatchSourceTimer?
     private enum RoundIconsKeys {
         static let configStates = "overd0se_round_icons_config_states"
     }
@@ -458,9 +457,7 @@ final class Overd0seModel: ObservableObject {
     }
 
     private func syncKeepalive() {
-        let neededByAni = anitimeEngine != nil
-        let neededByRound = roundIconsEngine != nil && roundIconsSettings.backgroundMode
-        let needed = neededByAni || neededByRound
+        let needed = (anitimeEngine != nil)
         if needed {
             if !kaenabled {
                 toggleka()
@@ -485,9 +482,9 @@ final class Overd0seModel: ObservableObject {
         } else if roundIconsEngine == nil {
             roundIconsStatus = L("Запуск Round Icons...", "Starting Round Icons...")
         } else if roundIconsSettings.backgroundMode {
-            roundIconsStatus = L("Round Icons активен (фоновый режим включён)", "Round Icons active (background mode ON)")
+            roundIconsStatus = L("Round Icons активен (обновление при переключении приложений)", "Round Icons active (refresh on app switch)")
         } else {
-            roundIconsStatus = L("Round Icons активен (фоновый режим выключен)", "Round Icons active (background mode OFF)")
+            roundIconsStatus = L("Round Icons активен (фоновое обновление выключено)", "Round Icons active (background refresh off)")
         }
     }
 
@@ -738,8 +735,6 @@ final class Overd0seModel: ObservableObject {
             if let err = eng.applyRoundIcons() {
                 let msg = err.isEmpty ? "unknown error" : err
                 DispatchQueue.main.async {
-                    self.roundIconsTimer?.cancel()
-                    self.roundIconsTimer = nil
                     self.roundIconsEngine = nil
                     if var rec = self.installed[id] {
                         rec.enabled = false
@@ -758,45 +753,29 @@ final class Overd0seModel: ObservableObject {
             self.mgr.logmsg("[overd0se] Round Icons applied (background=\(self.roundIconsSettings.backgroundMode ? 1 : 0))")
             DispatchQueue.main.async {
                 guard self.roundIconsEngine != nil else { return }
-                if self.roundIconsSettings.backgroundMode {
-                    self.startRoundIconsTimer(engine: eng)
-                } else {
-                    self.roundIconsTimer?.cancel()
-                    self.roundIconsTimer = nil
-                }
-                self.syncKeepalive()
                 self.refreshRoundIconsStatus()
             }
         }
     }
 
-    private func startRoundIconsTimer(engine: RoundIconsPortEngine) {
-        roundIconsTimer?.cancel()
-        let t = DispatchSource.makeTimerSource(queue: portQueue)
-        t.schedule(deadline: .now() + 1.0, repeating: 2.0, leeway: .milliseconds(200))
-        t.setEventHandler { [weak self, weak engine] in
-            guard let self, let engine else { return }
-            // Do not compete with RebornTime while the lock screen is active.
-            var locked: Int32 = 0
-            let lockRet = AniTimeProbeLockStatus(&locked, nil)
-            if locked != 0 || lockRet == 1 { return }
-            let changed = engine.refreshRoundIconsVisible()
-            if changed > 0 {
-                if let saved = engine.savedConfigStates as? [String: Data] {
-                    UserDefaults.standard.set(saved, forKey: RoundIconsKeys.configStates)
-                }
-                DispatchQueue.main.async {
-                    self.mgr.logmsg("[overd0se] Round Icons background refresh changed=\(changed)")
-                }
-            }
-        }
-        roundIconsTimer = t
-        t.resume()
+    func handleScenePhaseBackground() {
+        guard Overd0seDevice.isSupported, prepared,
+              roundIconsSettings.backgroundMode,
+              installed[Overd0seDefaults.roundIconsID]?.enabled == true,
+              let eng = roundIconsEngine, mgr.sbProc != nil else { return }
+        // One lightweight refresh when leaving for background; no periodic timer/keepalive.
+        portQueue.async { _ = eng.refreshRoundIconsVisible() }
+    }
+
+    func handleScenePhaseActive() {
+        guard Overd0seDevice.isSupported, prepared,
+              roundIconsSettings.backgroundMode,
+              installed[Overd0seDefaults.roundIconsID]?.enabled == true,
+              let eng = roundIconsEngine, mgr.sbProc != nil else { return }
+        portQueue.async { _ = eng.refreshRoundIconsVisible() }
     }
 
     private func stopRoundIcons(restore: Bool, completion: (() -> Void)?) {
-        roundIconsTimer?.cancel()
-        roundIconsTimer = nil
         let eng = roundIconsEngine
         roundIconsEngine = nil
         portQueue.async { [weak self] in
@@ -825,18 +804,6 @@ final class Overd0seModel: ObservableObject {
         guard new != old else { return }
         roundIconsSettings = new
         persist()
-        guard prepared, let eng = roundIconsEngine else {
-            syncKeepalive()
-            refreshRoundIconsStatus()
-            return
-        }
-        if new.backgroundMode {
-            startRoundIconsTimer(engine: eng)
-        } else {
-            roundIconsTimer?.cancel()
-            roundIconsTimer = nil
-        }
-        syncKeepalive()
         refreshRoundIconsStatus()
     }
 
@@ -874,8 +841,6 @@ final class Overd0seModel: ObservableObject {
         portQueue.sync {
             aeng?.stop()
         }
-        roundIconsTimer?.cancel()
-        roundIconsTimer = nil
         let reng = roundIconsEngine
         roundIconsEngine = nil
         portQueue.sync {

@@ -3,6 +3,7 @@ import UIKit
 
 struct Overd0seRootView: View {
     @StateObject private var model = Overd0seModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -14,6 +15,13 @@ struct Overd0seRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
             model.terminateNow()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                model.handleScenePhaseBackground()
+            } else if phase == .active {
+                model.handleScenePhaseActive()
+            }
         }
     }
 }
@@ -612,8 +620,8 @@ struct TweakSettingsView: View {
                     }, set: { newValue in
                         model.setRoundIconsBackgroundMode(newValue)
                     }))
-                    Text(model.L("Включено: приложение остаётся в фоне через тихий звук и каждые 2 секунды обновляет новые иконки и слои Liquid Glass. Выключено: иконки применяются один раз при включении твика.",
-                                 "On: the app stays alive in background via silent audio and refreshes new icons and Liquid Glass layers every 2 seconds. Off: icons are applied once when the tweak is enabled."))
+                    Text(model.L("Включено: при уходе приложения в фон и возврате в него выполняется одно обновление видимых иконок и слоёв Liquid Glass (без постоянного таймера и удержания процесса в фоне). Выключено: иконки применяются один раз при включении твика.",
+                                 "On: one visible-icon/Liquid Glass refresh is performed when the app moves to background and returns (no periodic timer or background process keepalive). Off: icons are applied once when the tweak is enabled."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
