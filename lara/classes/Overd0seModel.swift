@@ -20,6 +20,8 @@ final class Overd0seModel: ObservableObject {
     @Published var installed: [String: InstalledRecord] = [:]
     @Published var anitimeSettings = AniTimeSettings()
     @Published var anitimeStatus = ""
+    @Published var roundIconsSettings = RoundIconsSettings()
+    @Published var roundIconsStatus = ""
     @Published var busyTweakID: String?
     @Published var alertTitle: String?
     @Published var alertMessage: String?
@@ -29,6 +31,11 @@ final class Overd0seModel: ObservableObject {
     private var anitimeEngine: AniTimePortEngine?
     private var anitimeTimer: DispatchSourceTimer?
     private let portQueue = DispatchQueue(label: "overd0se.anitime.queue", qos: .userInitiated)
+    private var roundIconsEngine: RoundIconsPortEngine?
+    private var roundIconsTimer: DispatchSourceTimer?
+    private enum RoundIconsKeys {
+        static let configStates = "overd0se_round_icons_config_states"
+    }
     private var keepaliveEnabledByPort = false
     private var lastReportedLocked: Bool?
     private var lastErrorText = ""
@@ -68,6 +75,7 @@ final class Overd0seModel: ObservableObject {
         }
         installed = loadedInstalled
         anitimeSettings = state.anitime
+        roundIconsSettings = state.roundIcons ?? RoundIconsSettings()
         var cached = store.loadCatalogCache()
         for i in cached.indices where cached[i].id == Overd0seDefaults.legacyAnitimeID {
             cached[i].id = Overd0seDefaults.anitimeID
@@ -81,10 +89,11 @@ final class Overd0seModel: ObservableObject {
             }
         }
         refreshAniTimeStatus()
+        refreshRoundIconsStatus()
     }
 
     private func persist() {
-        let state = Overd0seState(sources: sources, installed: installed, anitime: anitimeSettings, language: language)
+        let state = Overd0seState(sources: sources, installed: installed, anitime: anitimeSettings, roundIcons: roundIconsSettings, language: language)
         store.saveState(state)
     }
 
@@ -94,6 +103,7 @@ final class Overd0seModel: ObservableObject {
         language = value
         persist()
         refreshAniTimeStatus()
+        refreshRoundIconsStatus()
     }
 
     func presentAlert(title: String, message: String) {
@@ -180,24 +190,29 @@ final class Overd0seModel: ObservableObject {
         prepareError = nil
         mgr.logmsg("[overd0se] Prepare complete")
         refreshAniTimeStatus()
+        refreshRoundIconsStatus()
     }
 
     func unprepare() {
         guard !preparing else { return }
         preparing = true
         prepareStatus = ""
-        stopAniTime(keepKeepalive: false) { [weak self] in
+        stopRoundIcons(restore: true) { [weak self] in
             guard let self else { return }
-            self.disableKeepaliveIfOwned()
-            self.mgr.teardownForLifecycle(reason: "overd0se-unprepare", reinitAfter: false)
-            self.prepared = false
-            self.preparing = false
-            self.prepareStatus = ""
-            self.prepareError = nil
-            self.lastReportedLocked = nil
-            self.disableAllInstalled()
-            self.refreshAniTimeStatus()
-            self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
+            self.stopAniTime(keepKeepalive: false) { [weak self] in
+                guard let self else { return }
+                self.syncKeepalive()
+                self.mgr.teardownForLifecycle(reason: "overd0se-unprepare", reinitAfter: false)
+                self.prepared = false
+                self.preparing = false
+                self.prepareStatus = ""
+                self.prepareError = nil
+                self.lastReportedLocked = nil
+                self.disableAllInstalled()
+                self.refreshAniTimeStatus()
+                self.refreshRoundIconsStatus()
+                self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
+            }
         }
     }
 
@@ -291,6 +306,7 @@ final class Overd0seModel: ObservableObject {
                 self.installed[tweak.id] = rec
                 self.persist()
                 self.refreshAniTimeStatus()
+                self.refreshRoundIconsStatus()
                 self.mgr.logmsg("[overd0se] installed \(tweak.id) v\(tweak.version) (disabled)")
             case .failure(let error):
                 self.presentAlert(title: self.L("Не удалось установить", "Install failed"), message: error.localizedDescription)
@@ -317,12 +333,26 @@ final class Overd0seModel: ObservableObject {
                     self?.refreshAniTimeStatus()
                 }
             }
+        } else if id == Overd0seDefaults.roundIconsID {
+            if rec.enabled {
+                startRoundIcons()
+            } else {
+                stopRoundIcons(restore: true) { [weak self] in
+                    self?.syncKeepalive()
+                    self?.refreshRoundIconsStatus()
+                }
+            }
         }
     }
 
     func removeTweak(_ id: String) {
         if id == Overd0seDefaults.anitimeID {
             stopAniTime(keepKeepalive: false) { [weak self] in
+                self?.finishRemoveTweak(id)
+            }
+        } else if id == Overd0seDefaults.roundIconsID {
+            stopRoundIcons(restore: true) { [weak self] in
+                self?.syncKeepalive()
                 self?.finishRemoveTweak(id)
             }
         } else {
@@ -334,7 +364,11 @@ final class Overd0seModel: ObservableObject {
         installed.removeValue(forKey: id)
         persist()
         try? FileManager.default.removeItem(at: store.packageDirectory(for: id))
+        if id == Overd0seDefaults.roundIconsID {
+            UserDefaults.standard.removeObject(forKey: RoundIconsKeys.configStates)
+        }
         refreshAniTimeStatus()
+        refreshRoundIconsStatus()
     }
 
     // MARK: - RebornTime (AniTime) module
@@ -389,13 +423,38 @@ final class Overd0seModel: ObservableObject {
         if changed { persist() }
     }
 
-    private func disableKeepaliveIfOwned() {
-        if keepaliveEnabledByPort && kaenabled {
-            toggleka()
-            keepaliveOn = kaenabled
+    private func syncKeepalive() {
+        let neededByAni = anitimeEngine != nil
+        let neededByRound = roundIconsEngine != nil && roundIconsSettings.backgroundMode
+        let needed = neededByAni || neededByRound
+        if needed {
+            if !kaenabled {
+                toggleka()
+                keepaliveEnabledByPort = true
+            }
+        } else if keepaliveEnabledByPort {
+            if kaenabled { toggleka() }
+            keepaliveEnabledByPort = false
         }
-        keepaliveEnabledByPort = false
         keepaliveOn = kaenabled
+    }
+
+    private func refreshRoundIconsStatus() {
+        let id = Overd0seDefaults.roundIconsID
+        if installed[id] == nil {
+            roundIconsStatus = L("Round Icons не установлен", "Round Icons is not installed")
+        } else if !prepared {
+            roundIconsStatus = L("Round Icons установлен и выключен; нажми Prepare, затем включи галочкой",
+                                 "Round Icons is installed and disabled; run Prepare, then enable it")
+        } else if installed[id]?.enabled != true {
+            roundIconsStatus = L("Round Icons выключен; включи галочкой", "Round Icons is disabled; enable it with the checkmark")
+        } else if roundIconsEngine == nil {
+            roundIconsStatus = L("Запуск Round Icons...", "Starting Round Icons...")
+        } else if roundIconsSettings.backgroundMode {
+            roundIconsStatus = L("Round Icons активен (фоновый режим включён)", "Round Icons active (background mode ON)")
+        } else {
+            roundIconsStatus = L("Round Icons активен (фоновый режим выключен)", "Round Icons active (background mode OFF)")
+        }
     }
 
     func startAniTime() {
@@ -415,11 +474,6 @@ final class Overd0seModel: ObservableObject {
             refreshAniTimeStatus()
             return
         }
-        if !kaenabled {
-            toggleka()
-            keepaliveEnabledByPort = true
-        }
-        keepaliveOn = kaenabled
         let eng = AniTimePortEngine(remoteCall: proc)
         eng.style = anitimeSettings.style
         eng.clockSize = anitimeSettings.clockSize
@@ -427,6 +481,7 @@ final class Overd0seModel: ObservableObject {
         eng.hideDate = anitimeSettings.hideDate
         eng.assetsDirectory = dir.path
         anitimeEngine = eng
+        syncKeepalive()
         lastReportedLocked = nil
         lastErrorText = ""
         refreshAniTimeStatus()
@@ -437,7 +492,7 @@ final class Overd0seModel: ObservableObject {
                 let msg = err.isEmpty ? "unknown error" : err
                 DispatchQueue.main.async {
                     self.anitimeEngine = nil
-                    self.disableKeepaliveIfOwned()
+                    self.syncKeepalive()
                     self.refreshAniTimeStatus()
                     self.presentAlert(title: self.L("RebornTime не запущен", "RebornTime failed to start"), message: msg)
                 }
@@ -494,12 +549,142 @@ final class Overd0seModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { completion?(); return }
                 if !keepKeepalive {
-                    self.disableKeepaliveIfOwned()
+                    self.syncKeepalive()
                 }
                 self.refreshAniTimeStatus()
                 completion?()
             }
         }
+    }
+
+    // MARK: - Round Icons module
+
+    private func loadRoundIconsSavedStates(into eng: RoundIconsPortEngine) {
+        guard let stored = UserDefaults.standard.dictionary(forKey: RoundIconsKeys.configStates) as? [String: Data], !stored.isEmpty else { return }
+        let dict = NSMutableDictionary()
+        for (k, v) in stored { dict[k] = v }
+        eng.savedConfigStates = dict
+    }
+
+    func startRoundIcons() {
+        let id = Overd0seDefaults.roundIconsID
+        guard Overd0seDevice.isSupported, prepared, let proc = mgr.sbProc, roundIconsEngine == nil else {
+            refreshRoundIconsStatus()
+            return
+        }
+        guard let rec = installed[id], rec.enabled else {
+            refreshRoundIconsStatus()
+            return
+        }
+        let eng = RoundIconsPortEngine(remoteCall: proc)
+        loadRoundIconsSavedStates(into: eng)
+        roundIconsEngine = eng
+        refreshRoundIconsStatus()
+        portQueue.async { [weak self, weak eng] in
+            guard let self, let eng else { return }
+            if let err = eng.applyRoundIcons() {
+                let msg = err.isEmpty ? "unknown error" : err
+                DispatchQueue.main.async {
+                    self.roundIconsTimer?.cancel()
+                    self.roundIconsTimer = nil
+                    self.roundIconsEngine = nil
+                    if var rec = self.installed[id] {
+                        rec.enabled = false
+                        self.installed[id] = rec
+                        self.persist()
+                    }
+                    self.syncKeepalive()
+                    self.refreshRoundIconsStatus()
+                    self.presentAlert(title: self.L("Round Icons не запущен", "Round Icons failed to start"), message: msg)
+                }
+                return
+            }
+            if let saved = eng.savedConfigStates as? [String: Data] {
+                UserDefaults.standard.set(saved, forKey: RoundIconsKeys.configStates)
+            }
+            self.mgr.logmsg("[overd0se] Round Icons applied (background=\(self.roundIconsSettings.backgroundMode ? 1 : 0))")
+            DispatchQueue.main.async {
+                guard self.roundIconsEngine != nil else { return }
+                if self.roundIconsSettings.backgroundMode {
+                    self.startRoundIconsTimer(engine: eng)
+                } else {
+                    self.roundIconsTimer?.cancel()
+                    self.roundIconsTimer = nil
+                }
+                self.syncKeepalive()
+                self.refreshRoundIconsStatus()
+            }
+        }
+    }
+
+    private func startRoundIconsTimer(engine: RoundIconsPortEngine) {
+        roundIconsTimer?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: portQueue)
+        t.schedule(deadline: .now() + 1.0, repeating: 2.0, leeway: .milliseconds(200))
+        t.setEventHandler { [weak self, weak engine] in
+            guard let self, let engine else { return }
+            // Do not compete with RebornTime while the lock screen is active.
+            var locked: Int32 = 0
+            let lockRet = AniTimeProbeLockStatus(&locked, nil)
+            if locked != 0 || lockRet == 1 { return }
+            let changed = engine.refreshRoundIconsVisible()
+            if changed > 0 {
+                if let saved = engine.savedConfigStates as? [String: Data] {
+                    UserDefaults.standard.set(saved, forKey: RoundIconsKeys.configStates)
+                }
+                DispatchQueue.main.async {
+                    self.mgr.logmsg("[overd0se] Round Icons background refresh changed=\(changed)")
+                }
+            }
+        }
+        roundIconsTimer = t
+        t.resume()
+    }
+
+    private func stopRoundIcons(restore: Bool, completion: (() -> Void)?) {
+        roundIconsTimer?.cancel()
+        roundIconsTimer = nil
+        let eng = roundIconsEngine
+        roundIconsEngine = nil
+        portQueue.async { [weak self] in
+            if restore, let eng {
+                _ = eng.restoreSquareIcons()
+                UserDefaults.standard.removeObject(forKey: RoundIconsKeys.configStates)
+            }
+            eng?.stop()
+            DispatchQueue.main.async {
+                guard let self else { completion?(); return }
+                self.syncKeepalive()
+                self.refreshRoundIconsStatus()
+                completion?()
+            }
+        }
+    }
+
+    func setRoundIconsBackgroundMode(_ enabled: Bool) {
+        var s = roundIconsSettings
+        s.backgroundMode = enabled
+        updateRoundIconsSettings(s)
+    }
+
+    func updateRoundIconsSettings(_ new: RoundIconsSettings) {
+        let old = roundIconsSettings
+        guard new != old else { return }
+        roundIconsSettings = new
+        persist()
+        guard prepared, let eng = roundIconsEngine else {
+            syncKeepalive()
+            refreshRoundIconsStatus()
+            return
+        }
+        if new.backgroundMode {
+            startRoundIconsTimer(engine: eng)
+        } else {
+            roundIconsTimer?.cancel()
+            roundIconsTimer = nil
+        }
+        syncKeepalive()
+        refreshRoundIconsStatus()
     }
 
     func updateAniTimeSettings(_ new: AniTimeSettings) {
@@ -531,12 +716,19 @@ final class Overd0seModel: ObservableObject {
     func terminateNow() {
         anitimeTimer?.cancel()
         anitimeTimer = nil
-        let eng = anitimeEngine
+        let aeng = anitimeEngine
         anitimeEngine = nil
         portQueue.sync {
-            eng?.stop()
+            aeng?.stop()
         }
-        disableKeepaliveIfOwned()
+        roundIconsTimer?.cancel()
+        roundIconsTimer = nil
+        let reng = roundIconsEngine
+        roundIconsEngine = nil
+        portQueue.sync {
+            reng?.stop()
+        }
+        syncKeepalive()
         mgr.terminateForLifecycle()
     }
 }

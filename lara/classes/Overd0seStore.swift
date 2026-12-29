@@ -5,6 +5,7 @@ import Darwin
 enum Overd0seDefaults {
     static let anitimeID = "com.overd0se.anitime"
     static let legacyAnitimeID = "com.overd0se.reborntime"
+    static let roundIconsID = "com.overd0se.roundicons"
     static let defaultRepoURL = "https://raw.githubusercontent.com/gfjjkzkskjdjdjfjfj/overd0se-repo/main/repo.json"
 }
 
@@ -64,6 +65,10 @@ struct AniTimeSettings: Codable, Equatable {
     var hideDate: Bool = false
 }
 
+struct RoundIconsSettings: Codable, Equatable {
+    var backgroundMode: Bool = true
+}
+
 struct InstalledRecord: Codable {
     var id: String
     var name: String
@@ -76,6 +81,7 @@ struct Overd0seState: Codable {
     var sources: [String] = [Overd0seDefaults.defaultRepoURL]
     var installed: [String: InstalledRecord] = [:]
     var anitime: AniTimeSettings = AniTimeSettings()
+    var roundIcons: RoundIconsSettings? = nil
     var language: String? = nil
 }
 
@@ -220,11 +226,13 @@ final class Overd0seStore {
                         try extracted.write(to: out, options: .atomic)
                     }
                 }
-                // Sanity check: package must contain at least one glyph for AniTime.
-                let hasAnimated = self.fm.fileExists(atPath: dest.appendingPathComponent("animated/colon.gif").path)
-                let hasStatic = self.fm.fileExists(atPath: dest.appendingPathComponent("static/colon.gif").path)
-                guard hasAnimated || hasStatic else {
-                    throw NSError(domain: "overd0se", code: 6, userInfo: [NSLocalizedDescriptionKey: "Package has no animated/static glyphs"])
+                // RebornTime needs its animated/static glyph pack; other built-in modules may only carry icon/assets.
+                if tweak.id == Overd0seDefaults.anitimeID || tweak.id == Overd0seDefaults.legacyAnitimeID {
+                    let hasAnimated = self.fm.fileExists(atPath: dest.appendingPathComponent("animated/colon.gif").path)
+                    let hasStatic = self.fm.fileExists(atPath: dest.appendingPathComponent("static/colon.gif").path)
+                    guard hasAnimated || hasStatic else {
+                        throw NSError(domain: "overd0se", code: 6, userInfo: [NSLocalizedDescriptionKey: "Package has no animated/static glyphs"])
+                    }
                 }
                 if !self.fm.fileExists(atPath: dest.appendingPathComponent("icon.png").path) {
                     laramgr.shared.logmsg("[overd0se] package \(tweak.id): icon.png missing, using placeholder icon")
