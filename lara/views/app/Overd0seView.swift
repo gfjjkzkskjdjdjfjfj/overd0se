@@ -297,16 +297,6 @@ struct Overd0seMainView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Section(model.L("Round Icons", "Round Icons")) {
-                    Toggle(model.L("Фоновый режим", "Background mode"), isOn: Binding(get: {
-                        model.roundIconsSettings.backgroundMode
-                    }, set: { newValue in
-                        model.setRoundIconsBackgroundMode(newValue)
-                    }))
-                    Text(model.L("В фоне приложение остаётся активным через тихий звук и обновляет новые иконки/слои Liquid Glass каждые 2 секунды.",
-                                 "In background the app stays alive via silent audio and refreshes new icons/Liquid Glass layers every 2 seconds."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
             }
             .navigationTitle(model.L("Настройки", "Settings"))
         }
@@ -321,7 +311,11 @@ struct TweakIconView: View {
 
     private var localIcon: UIImage? {
         let path = Overd0seStore.shared.packageDirectory(for: tweakID).appendingPathComponent("icon.png").path
-        return UIImage(contentsOfFile: path)
+        if let ui = UIImage(contentsOfFile: path) { return ui }
+        if tweakID == Overd0seDefaults.roundIconsID {
+            return UIImage(named: "RoundIconsIcon")
+        }
+        return nil
     }
 
     var body: some View {
@@ -545,6 +539,17 @@ struct TweakSettingsView: View {
     var body: some View {
         List {
             if id == Overd0seDefaults.roundIconsID {
+                Section {
+                    HStack(spacing: 14) {
+                        TweakIconView(model: model, tweakID: id, iconURL: manifest?.icon, size: 64)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(manifest?.name ?? fallbackName).font(.title2.bold())
+                            Text("v\(manifest?.version ?? fallbackVersion) · \(manifest?.author ?? "overd0se")")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
                 Section(model.L("Статус", "Status")) {
                     Label(model.roundIconsStatus, systemImage: model.installed[id]?.enabled == true ? "circle.circle.fill" : "circle")
                         .foregroundStyle(model.installed[id]?.enabled == true ? .green : .secondary)
