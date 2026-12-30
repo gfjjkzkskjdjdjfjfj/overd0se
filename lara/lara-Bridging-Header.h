@@ -26,6 +26,7 @@
 #import "anitime_port.h"
 #import "round_icons_port.h"
 #import "ipad_dock_port.h"
+#import "show_touches_port.h"
 
 #import <zlib.h>
 

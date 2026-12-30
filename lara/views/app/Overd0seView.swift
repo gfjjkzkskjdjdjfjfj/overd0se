@@ -326,6 +326,9 @@ struct TweakIconView: View {
         if tweakID == Overd0seDefaults.ipadDockID {
             return UIImage(named: "IpadDockIcon")
         }
+        if tweakID == Overd0seDefaults.showTouchesID {
+            return UIImage(named: "ShowTouchesIcon")
+        }
         return nil
     }
 
@@ -355,8 +358,9 @@ struct TweakIconView: View {
     private var placeholder: some View {
         let isRound = tweakID == Overd0seDefaults.roundIconsID
         let isDock = tweakID == Overd0seDefaults.ipadDockID
-        let tint: UIColor = isRound ? .systemBlue : (isDock ? .systemTeal : .systemPurple)
-        let symbol = isRound ? "circle.circle.fill" : (isDock ? "dock.rectangle" : "clock.fill")
+        let isTouch = tweakID == Overd0seDefaults.showTouchesID
+        let tint: UIColor = isRound ? .systemBlue : (isDock ? .systemTeal : (isTouch ? .systemIndigo : .systemPurple))
+        let symbol = isRound ? "circle.circle.fill" : (isDock ? "dock.rectangle" : (isTouch ? "hand.tap.fill" : "clock.fill"))
         return ZStack {
             Color(tint).opacity(0.18)
             Image(systemName: symbol)
@@ -626,6 +630,47 @@ struct TweakSettingsView: View {
                 }
                 Section {
                     Toggle(model.L("Round Icons включён", "Round Icons enabled"), isOn: Binding(get: {
+                        model.installed[id]?.enabled ?? false
+                    }, set: { _ in
+                        model.toggleTweak(id)
+                    }))
+                    .disabled(!model.prepared)
+                    if !model.prepared {
+                        Text(model.L("Сначала Prepare — включение твиков недоступно.",
+                                     "Run Prepare first — enabling tweaks is unavailable."))
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text(model.L("Включение", "Enable"))
+                }
+            } else if id == Overd0seDefaults.showTouchesID {
+                Section {
+                    HStack(spacing: 14) {
+                        TweakIconView(model: model, tweakID: id, iconURL: manifest?.icon, size: 64)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(manifest?.name ?? fallbackName).font(.title2.bold())
+                            Text("v\(manifest?.version ?? fallbackVersion) · \(manifest?.author ?? "overd0se")")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section(model.L("Статус", "Status")) {
+                    Label(model.showTouchesStatus, systemImage: model.installed[id]?.enabled == true ? "hand.tap.fill" : "hand.tap")
+                        .foregroundStyle(model.installed[id]?.enabled == true ? .green : .secondary)
+                    if !model.prepared {
+                        Text(model.L("Prepare не выполнен — настройки сохранятся и применятся после Prepare.",
+                                     "Prepare has not been run — settings are saved and will apply after Prepare."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section(model.L("Show Touches", "Show Touches")) {
+                    Text(model.L("Белая точка в месте касания поверх всех приложений — как «Показывать нажатия» в Android. Поддерживается до 5 одновременных касаний; ввод не блокируется. Пока твик включён, overd0se удерживается в фоне, чтобы обновлять точки.",
+                                 "A white dot at every touch point over all apps, like Android's \"Show taps\". Supports up to 5 simultaneous touches and does not block input. While enabled, overd0se stays alive in the background to update the dots."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Toggle(model.L("Show Touches включён", "Show Touches enabled"), isOn: Binding(get: {
                         model.installed[id]?.enabled ?? false
                     }, set: { _ in
                         model.toggleTweak(id)

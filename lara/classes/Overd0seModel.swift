@@ -23,6 +23,7 @@ final class Overd0seModel: ObservableObject {
     @Published var roundIconsSettings = RoundIconsSettings()
     @Published var roundIconsStatus = ""
     @Published var ipadDockStatus = ""
+    @Published var showTouchesStatus = ""
     @Published var busyTweakID: String?
     @Published var alertTitle: String?
     @Published var alertMessage: String?
@@ -33,6 +34,8 @@ final class Overd0seModel: ObservableObject {
     private var anitimeTimer: DispatchSourceTimer?
     private let portQueue = DispatchQueue(label: "overd0se.anitime.queue", qos: .userInitiated)
     private var roundIconsEngine: RoundIconsPortEngine?
+    private var showTouchesEngine: ShowTouchesPortEngine?
+    private var showTouchesTimer: DispatchSourceTimer?
     private enum RoundIconsKeys {
         static let configStates = "overd0se_round_icons_config_states"
     }
@@ -97,6 +100,7 @@ final class Overd0seModel: ObservableObject {
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
         refreshIpadDockStatus()
+        refreshShowTouchesStatus()
     }
 
     private func persist() {
@@ -112,6 +116,7 @@ final class Overd0seModel: ObservableObject {
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
         refreshIpadDockStatus()
+        refreshShowTouchesStatus()
     }
 
     func presentAlert(title: String, message: String) {
@@ -200,30 +205,35 @@ final class Overd0seModel: ObservableObject {
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
         refreshIpadDockStatus()
+        refreshShowTouchesStatus()
     }
 
     func unprepare() {
         guard !preparing else { return }
         preparing = true
         prepareStatus = ""
-        stopRoundIcons(restore: true) { [weak self] in
+        stopShowTouches { [weak self] in
             guard let self else { return }
-            self.stopIpadDock(restore: true) { [weak self] in
+            self.stopRoundIcons(restore: true) { [weak self] in
                 guard let self else { return }
-                self.stopAniTime(keepKeepalive: false) { [weak self] in
+                self.stopIpadDock(restore: true) { [weak self] in
                     guard let self else { return }
-                    self.syncKeepalive()
-                    self.mgr.teardownForLifecycle(reason: "overd0se-unprepare", reinitAfter: false)
-                    self.prepared = false
-                    self.preparing = false
-                    self.prepareStatus = ""
-                    self.prepareError = nil
-                    self.lastReportedLocked = nil
-                    self.disableAllInstalled()
-                    self.refreshAniTimeStatus()
-                    self.refreshRoundIconsStatus()
-                    self.refreshIpadDockStatus()
-                    self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
+                    self.stopAniTime(keepKeepalive: false) { [weak self] in
+                        guard let self else { return }
+                        self.syncKeepalive()
+                        self.mgr.teardownForLifecycle(reason: "overd0se-unprepare", reinitAfter: false)
+                        self.prepared = false
+                        self.preparing = false
+                        self.prepareStatus = ""
+                        self.prepareError = nil
+                        self.lastReportedLocked = nil
+                        self.disableAllInstalled()
+                        self.refreshAniTimeStatus()
+                        self.refreshRoundIconsStatus()
+                        self.refreshIpadDockStatus()
+                        self.refreshShowTouchesStatus()
+                        self.mgr.logmsg("[overd0se] Unprepare complete; KRW/RemoteCall cleaned up")
+                    }
                 }
             }
         }
@@ -321,6 +331,7 @@ final class Overd0seModel: ObservableObject {
                 self.refreshAniTimeStatus()
                 self.refreshRoundIconsStatus()
                 self.refreshIpadDockStatus()
+                self.refreshShowTouchesStatus()
                 self.mgr.logmsg("[overd0se] installed \(tweak.id) v\(tweak.version) (disabled)")
             case .failure(let error):
                 self.presentAlert(title: self.L("Не удалось установить", "Install failed"), message: error.localizedDescription)
@@ -364,6 +375,14 @@ final class Overd0seModel: ObservableObject {
                     self?.refreshIpadDockStatus()
                 }
             }
+        } else if id == Overd0seDefaults.showTouchesID {
+            if rec.enabled {
+                startShowTouches()
+            } else {
+                stopShowTouches { [weak self] in
+                    self?.refreshShowTouchesStatus()
+                }
+            }
         }
     }
 
@@ -379,6 +398,10 @@ final class Overd0seModel: ObservableObject {
             }
         } else if id == Overd0seDefaults.ipadDockID {
             stopIpadDock(restore: true) { [weak self] in
+                self?.finishRemoveTweak(id)
+            }
+        } else if id == Overd0seDefaults.showTouchesID {
+            stopShowTouches { [weak self] in
                 self?.finishRemoveTweak(id)
             }
         } else {
@@ -402,6 +425,7 @@ final class Overd0seModel: ObservableObject {
         refreshAniTimeStatus()
         refreshRoundIconsStatus()
         refreshIpadDockStatus()
+        refreshShowTouchesStatus()
     }
 
     // MARK: - RebornTime (AniTime) module
@@ -457,7 +481,7 @@ final class Overd0seModel: ObservableObject {
     }
 
     private func syncKeepalive() {
-        let needed = (anitimeEngine != nil)
+        let needed = (anitimeEngine != nil) || (showTouchesEngine != nil)
         if needed {
             if !kaenabled {
                 toggleka()
@@ -833,7 +857,105 @@ final class Overd0seModel: ObservableObject {
         }
     }
 
+    // MARK: - Show Touches module
+
+    private func refreshShowTouchesStatus() {
+        let id = Overd0seDefaults.showTouchesID
+        if installed[id] == nil {
+            showTouchesStatus = L("Show Touches не установлен", "Show Touches is not installed")
+        } else if !prepared {
+            showTouchesStatus = L("Show Touches установлен и выключен; нажми Prepare, затем включи галочкой",
+                                  "Show Touches is installed and disabled; run Prepare, then enable it")
+        } else if installed[id]?.enabled != true {
+            showTouchesStatus = L("Show Touches выключен; включи галочкой", "Show Touches is disabled; enable it with the checkmark")
+        } else if showTouchesEngine == nil {
+            showTouchesStatus = L("Запуск Show Touches...", "Starting Show Touches...")
+        } else {
+            showTouchesStatus = L("Show Touches активен (белые точки касания)", "Show Touches active (white touch dots)")
+        }
+    }
+
+    func startShowTouches() {
+        let id = Overd0seDefaults.showTouchesID
+        guard Overd0seDevice.isSupported, prepared, let proc = mgr.sbProc, showTouchesEngine == nil else {
+            refreshShowTouchesStatus()
+            return
+        }
+        guard let rec = installed[id], rec.enabled else {
+            refreshShowTouchesStatus()
+            return
+        }
+        let eng = ShowTouchesPortEngine(remoteCall: proc)
+        showTouchesEngine = eng
+        syncKeepalive()
+        refreshShowTouchesStatus()
+        portQueue.async { [weak self, weak eng] in
+            guard let self, let eng else { return }
+            if let err = eng.start() {
+                let msg = err.isEmpty ? "unknown error" : err
+                DispatchQueue.main.async {
+                    if self.showTouchesEngine === eng {
+                        self.showTouchesEngine = nil
+                    }
+                    if var rec = self.installed[id] {
+                        rec.enabled = false
+                        self.installed[id] = rec
+                        self.persist()
+                    }
+                    self.syncKeepalive()
+                    self.refreshShowTouchesStatus()
+                    self.presentAlert(title: self.L("Show Touches не запущен", "Show Touches failed to start"), message: msg)
+                }
+                return
+            }
+            self.mgr.logmsg("[overd0se] Show Touches started")
+            DispatchQueue.main.async {
+                guard self.showTouchesEngine === eng, self.installed[id]?.enabled == true else {
+                    self.stopShowTouches { }
+                    return
+                }
+                self.startShowTouchesTimer(engine: eng)
+                self.refreshShowTouchesStatus()
+            }
+        }
+    }
+
+    private func startShowTouchesTimer(engine: ShowTouchesPortEngine) {
+        let t = DispatchSource.makeTimerSource(queue: portQueue)
+        t.schedule(deadline: .now() + .milliseconds(16), repeating: .milliseconds(16), leeway: .milliseconds(2))
+        t.setEventHandler { [weak engine] in
+            guard let engine else { return }
+            _ = engine.pollAndUpdate()
+        }
+        showTouchesTimer?.cancel()
+        showTouchesTimer = t
+        t.resume()
+    }
+
+    private func stopShowTouches(completion: (() -> Void)?) {
+        showTouchesTimer?.cancel()
+        showTouchesTimer = nil
+        let eng = showTouchesEngine
+        showTouchesEngine = nil
+        portQueue.async { [weak self] in
+            eng?.stop()
+            DispatchQueue.main.async {
+                guard let self else { completion?(); return }
+                self.syncKeepalive()
+                self.refreshShowTouchesStatus()
+                completion?()
+            }
+        }
+    }
+
     func terminateNow() {
+        showTouchesTimer?.cancel()
+        showTouchesTimer = nil
+        let seng = showTouchesEngine
+        showTouchesEngine = nil
+        portQueue.sync {
+            seng?.stop()
+        }
         anitimeTimer?.cancel()
         anitimeTimer = nil
         let aeng = anitimeEngine

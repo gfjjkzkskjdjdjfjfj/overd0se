@@ -7,6 +7,7 @@ enum Overd0seDefaults {
     static let legacyAnitimeID = "com.overd0se.reborntime"
     static let roundIconsID = "com.overd0se.roundicons"
     static let ipadDockID = "com.overd0se.ipaddock"
+    static let showTouchesID = "com.overd0se.showtouches"
     static let defaultRepoURL = "https://raw.githubusercontent.com/gfjjkzkskjdjdjfjfj/overd0se-repo/main/repo.json"
 }
 
