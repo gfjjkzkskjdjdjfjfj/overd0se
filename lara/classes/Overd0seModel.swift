@@ -922,7 +922,7 @@ final class Overd0seModel: ObservableObject {
 
     private func startShowTouchesTimer(engine: ShowTouchesPortEngine) {
         let t = DispatchSource.makeTimerSource(queue: portQueue)
-        t.schedule(deadline: .now() + .milliseconds(33), repeating: .milliseconds(33), leeway: .milliseconds(4))
+        t.schedule(deadline: .now() + .milliseconds(16), repeating: .milliseconds(16), leeway: .milliseconds(1))
         t.setEventHandler { [weak engine] in
             guard let engine else { return }
             _ = engine.pollAndUpdate()
