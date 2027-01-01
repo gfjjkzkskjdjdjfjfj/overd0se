@@ -25,6 +25,7 @@
 #import "anitime_probe.h"
 #import "anitime_port.h"
 #import "round_icons_port.h"
+#import "jinsb_boot.h"
 #import "ipad_dock_port.h"
 #import "show_touches_port.h"
 
