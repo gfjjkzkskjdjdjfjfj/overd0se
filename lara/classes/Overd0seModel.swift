@@ -34,6 +34,7 @@ final class Overd0seModel: ObservableObject {
     private var anitimeTimer: DispatchSourceTimer?
     private let portQueue = DispatchQueue(label: "overd0se.anitime.queue", qos: .userInitiated)
     private var roundIconsEngine: RoundIconsPortEngine?
+    private var roundIconsTimer: DispatchSourceTimer?
     private var showTouchesEngine: ShowTouchesPortEngine?
     private var showTouchesTimer: DispatchSourceTimer?
     private enum RoundIconsKeys {
@@ -778,6 +779,7 @@ final class Overd0seModel: ObservableObject {
             DispatchQueue.main.async {
                 guard self.roundIconsEngine != nil else { return }
                 self.refreshRoundIconsStatus()
+                self.startRoundIconsTimer()
             }
         }
     }
@@ -799,7 +801,26 @@ final class Overd0seModel: ObservableObject {
         portQueue.async { _ = eng.refreshRoundIconsVisible() }
     }
 
+    private func startRoundIconsTimer() {
+        roundIconsTimer?.cancel()
+        roundIconsTimer = nil
+        guard roundIconsEngine != nil, roundIconsSettings.backgroundMode else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.setEventHandler { [weak self] in
+            guard let self,
+                  self.installed[Overd0seDefaults.roundIconsID]?.enabled == true,
+                  self.roundIconsSettings.backgroundMode,
+                  let eng = self.roundIconsEngine, self.mgr.sbProc != nil else { return }
+            self.portQueue.async { _ = eng.refreshRoundIconsVisible() }
+        }
+        roundIconsTimer = timer
+        timer.resume()
+    }
+
     private func stopRoundIcons(restore: Bool, completion: (() -> Void)?) {
+        roundIconsTimer?.cancel()
+        roundIconsTimer = nil
         let eng = roundIconsEngine
         roundIconsEngine = nil
         portQueue.async { [weak self] in
@@ -828,6 +849,14 @@ final class Overd0seModel: ObservableObject {
         guard new != old else { return }
         roundIconsSettings = new
         persist()
+        if old.backgroundMode != new.backgroundMode {
+            if new.backgroundMode && roundIconsEngine != nil {
+                startRoundIconsTimer()
+            } else {
+                roundIconsTimer?.cancel()
+                roundIconsTimer = nil
+            }
+        }
         refreshRoundIconsStatus()
     }
 
