@@ -48,6 +48,32 @@ func toggleka() {
     }
 }
 
+
+// Makes sure the silent player is still running (another audio session, e.g. a
+// game or a call, may have interrupted it). Safe to call often.
+func kaensure() {
+    guard kaenabled else { return }
+    if kaplayer?.isPlaying == true { return }
+    do {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try session.setActive(true)
+        if kaplayer == nil {
+            let fileurl = getwavurl()
+            if FileManager.default.fileExists(atPath: fileurl.path) {
+                kaplayer = try AVAudioPlayer(contentsOf: fileurl)
+                kaplayer?.numberOfLoops = -1
+                kaplayer?.volume = 0.0
+                kaplayer?.prepareToPlay()
+            }
+        }
+        kaplayer?.play()
+        globallogger.log("(ka) keepalive restarted")
+    } catch {
+        globallogger.log("(ka) keepalive restart failed: \(error)")
+    }
+}
+
 private func getwavurl() -> URL {
     let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     return docs.appendingPathComponent("silent.wav")

@@ -624,8 +624,8 @@ struct TweakSettingsView: View {
                     }, set: { newValue in
                         model.setRoundIconsBackgroundMode(newValue)
                     }))
-                    Text(model.L("Включено: при уходе приложения в фон и возврате в него выполняется одно обновление видимых иконок и слоёв Liquid Glass (без постоянного таймера и удержания процесса в фоне). Выключено: иконки применяются один раз при включении твика.",
-                                 "On: one visible-icon/Liquid Glass refresh is performed when the app moves to background and returns (no periodic timer or background process keepalive). Off: icons are applied once when the tweak is enabled."))
+                    Text(model.L("Включено: иконки автоматически дорабатываются каждые 5 секунд, пока твик активен (в том числе в фоне — keepalive удерживает процесс). Выключено: обновление только при переключении приложений.",
+                                 "On: icons are auto-refreshed every 5 seconds while the tweak is active (also in background — keepalive keeps the process alive). Off: refresh only when switching apps."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
